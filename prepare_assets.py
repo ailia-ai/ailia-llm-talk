@@ -1,0 +1,41 @@
+"""Fetch only shared auxiliary assets. NPU packages must match the board and SDK."""
+import argparse
+import shutil
+import tempfile
+import urllib.request
+from pathlib import Path
+
+BASE = 'https://storage.googleapis.com/ailia-models/'
+GROUPS = [
+    ('silero-vad', '', 'silero_vad_v6_2.onnx'),
+    ('gpt-sovits-v2-pro', 'host', 't2s_encoder.onnx cnhubert.onnx sv.onnx'),
+    ('gpt-sovits-v3', '', 'user.dict'),
+    ('open_jtalk/open_jtalk_dic_utf_8-1.11', 'dict',
+     'char.bin COPYING left-id.def matrix.bin pos-id.def rewrite.def right-id.def sys.dic unk.dic'),
+    ('g2p_en', 'g2p_en', 'averaged_perceptron_tagger_classes.txt averaged_perceptron_tagger_tagdict.txt '
+     'averaged_perceptron_tagger_weights.txt cmudict g2p_decoder.onnx g2p_encoder.onnx homographs.en')
+]
+
+
+def fetch(url, path):
+    if path.is_file() and path.stat().st_size:
+        return
+    path.parent.mkdir(exist_ok=True, parents=True)
+    print(path, flush=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        part = Path(tmp) / path.name
+        with urllib.request.urlopen(url, timeout=90) as src, part.open('wb') as dst:
+            shutil.copyfileobj(src, dst)
+            expected = src.headers.get('Content-Length')
+        if not part.stat().st_size or (expected and int(expected) != part.stat().st_size):
+            raise IOError(f'Incomplete download: {url}')
+        part.replace(path)
+
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--assets', default='assets', type=Path)
+    root = p.parse_args().assets
+    for folder, local, names in GROUPS:
+        for name in names.split():
+            fetch(BASE + folder + '/' + name, root / local / name)

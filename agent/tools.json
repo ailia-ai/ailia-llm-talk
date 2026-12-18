@@ -1,0 +1,51 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "set_air_conditioner_temperature",
+      "description": "Set the air conditioner temperature.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "temperature": {
+            "type": "number",
+            "description": "Target temperature in degrees Celsius."
+          }
+        },
+        "required": [
+          "temperature"
+        ]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "take_photo",
+      "description": "Take one photo using the device camera.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "speak",
+      "description": "Say something to the user. Every reply to the user must be given with this function. The text is read aloud by a text-to-speech engine.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "What to say, in plain spoken Japanese: two to four short sentences that get to the point, each ending with 。, ？ or ！. No Markdown, asterisks, headings, bullet points, numbered lists, parentheses, emoji or URLs."
+          }
+        },
+        "required": [
+          "text"
+        ]
+      }
+    }
+  }
+]

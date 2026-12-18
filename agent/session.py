@@ -1,0 +1,190 @@
+import io
+import subprocess
+import threading
+import time
+from contextlib import closing, ExitStack
+
+import numpy as np
+from PIL import Image, ImageOps
+
+from .audio import Recorder, Stream, Synth, play
+from .dialogue import Cancelled, Dialogue, Phrases
+from .sdk import Speech, Gemma
+
+
+class Session:
+    def __init__(self, cfg, emit):
+        self.cfg = cfg
+        self.emit = emit
+        self.closed = threading.Event()
+        self.cancel = threading.Event()
+        self.send = threading.Event()
+        self.ready_at = 0
+        self.tail = None
+        self.pending_mic = None
+        self.lock = threading.Lock()
+
+    def check(self):
+        if self.closed.is_set() or self.cancel.is_set():
+            raise Cancelled()
+
+    def interrupt(self):
+        self.cancel.set()
+        if self.cfg.query:
+            return
+        # Start a fresh recorder while an uninterruptible synthesis finishes.
+        # Only the model thread feeds the buffered frames to the Speech API.
+        with self.lock:
+            if not self.closed.is_set() and self.pending_mic is None:
+                self.pending_mic = Recorder(self.cfg.source, self.ready_at)
+
+    def cleanup_mic(self):
+        with self.lock:
+            if self.pending_mic is not None:
+                self.pending_mic.close()
+                self.pending_mic = None
+
+    def partial(self, text):
+        if self.closed.is_set() or self.cancel.is_set():
+            return 1
+        self.emit('input', text)
+        return 0
+
+    def photo(self):
+        if not self.cfg.camera:
+            raise RuntimeError('カメラが許可されていません')
+        data = subprocess.check_output([
+            'gst-launch-1.0', '-q', 'v4l2src', 'device=' + self.cfg.camera,
+            'num-buffers=1', '!', 'videoconvert', '!', 'jpegenc', '!', 'fdsink', 'fd=1'
+        ], timeout=10)
+        self.check()
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert('RGB')
+        image.thumbnail((1024, 1024))
+        buf = io.BytesIO()
+        image.save(buf, 'JPEG', quality=85)
+        return buf.getvalue()
+
+    def output(self, audio, check):
+        with self.lock:
+            if not self.speaking:
+                self.emit('state', '発話中')
+                self.speaking = True
+        try:
+            play(audio, check, self.meter, self.cfg.mute)
+        finally:
+            x, rate = audio
+            self.tail = (x[-int(.4 * rate):].copy(), rate)
+            self.ready_at = time.monotonic() + .4
+
+    def meter(self, x):
+        if x.size >= 12:
+            bands = x[:x.size // 12 * 12].reshape(12, -1)
+            self.emit('levels', np.sqrt((bands ** 2).mean(axis=1)).tolist())
+
+    def capture(self, query):
+        self.speech.call('ResetTranscribeState')
+        self.send.clear()
+        if query:
+            self.emit('state', 'テスト音声を合成中')
+            x, rate = self.synth.query(query)
+            self.check()
+            step = rate // 10
+            self.emit('state', '次のテスト音声を待機中')
+            # Apply the same 400 ms exclusion to a replayed output tail.
+            guard = step * 4
+            tail = self.tail[0] if self.tail and self.tail[1] == rate else np.zeros(guard, 'f')
+            test = np.concatenate((np.pad(tail, (guard - len(tail), 0)), np.zeros(step * 12, 'f')))
+            for pos in range(0, len(test), step):
+                self.check()
+                if pos >= guard:
+                    self.speech.push(test[pos:pos + step], rate)
+                    if self.speech.number('VadBuffered'):
+                        raise RuntimeError('無音区間でVADが作動しました')
+                time.sleep(.1)
+            self.emit('state', 'テスト音声を再生中')
+            play((x, rate), self.check, self.meter, self.cfg.mute)
+            padded = np.pad(x, (0, 2 * rate))
+            for pos in range(0, len(padded), step):
+                self.check()
+                self.speech.push(padded[pos:pos + step], rate)
+                if self.speech.number('VadBuffered'):
+                    break
+            else:
+                raise RuntimeError('Silero VADがテスト音声の終了を検出できませんでした')
+        else:
+            self.emit('state', '音声待機中')
+            valid = False
+            with self.lock:
+                recorder = self.pending_mic or Recorder(self.cfg.source, self.ready_at)
+                self.pending_mic = None
+            with closing(recorder):
+                for timestamp, x in recorder.frames(self.check):
+                    if timestamp < self.ready_at:
+                        continue
+                    if not valid:
+                        self.emit('ready', True)
+                        valid = True
+                    self.meter(x)
+                    self.speech.push(x, 16000)
+                    if self.send.is_set() or self.speech.number('VadBuffered'):
+                        break
+        self.emit('state', '音声認識中')
+        self.emit('answer', '')
+        self.emit('input', '')
+        return self.speech.finish(self.check)
+
+    def respond(self, text):
+        self.emit('input', text)
+        self.emit('state', '考え中')
+        self.speaking = False
+        stream = Stream(self.synth, self.output, self.check) if self.cfg.speak else None
+        failed = True
+        try:
+            phrases = Phrases(stream.phrases.put if stream else lambda _: None)
+            self.chat.answer(text, stream.check if stream else self.check, phrases)
+            failed = False
+            with self.lock:
+                if stream and not self.speaking:
+                    self.emit('state', '音声合成中')
+        finally:
+            if stream:
+                stream.finish(failed)
+
+    def run(self):
+        with ExitStack() as stack:
+            self.emit('state', '準備中')
+            if self.cfg.speak or self.cfg.query:
+                self.emit('progress', 'GPT-SoVITS V2 Pro')
+                self.synth = stack.enter_context(closing(Synth(self.cfg)))
+            self.check()
+            self.emit('progress', 'Whisper ' + self.cfg.whisper)
+            self.speech = stack.enter_context(Speech())
+            self.speech.open(self.cfg, self.partial)
+            self.check()
+            self.emit('progress', 'Gemma 4 ' + self.cfg.gemma.upper())
+            model = stack.enter_context(Gemma())
+            model.open(self.cfg)
+            self.chat = Dialogue(model, self.emit, self.photo)
+            self.emit('progress', '')
+            stack.callback(self.cleanup_mic)
+            queries = iter(self.cfg.query or [])
+            while not self.closed.is_set():
+                query = next(queries, None)
+                if self.cfg.query and query is None:
+                    self.emit('state', 'テスト完了')
+                    return
+                try:
+                    text = self.capture(query)
+                    self.check()
+                    if text:
+                        self.respond(text)
+                    elif query:
+                        raise RuntimeError('テスト音声を認識できませんでした')
+                except Exception as exc:
+                    if not (isinstance(exc, Cancelled) or self.closed.is_set() or self.cancel.is_set()):
+                        raise
+                    if query:
+                        self.emit('state', 'テスト完了')
+                        return
+                finally:
+                    self.cancel.clear()
