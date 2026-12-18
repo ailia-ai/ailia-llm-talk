@@ -12,6 +12,7 @@ from math import cos, sin, pi
 
 from PIL import Image, ImageDraw
 
+from .i18n import system_language, translate
 from .session import Session
 
 DEFAULT_QUERIES = 'こんにちは。自己紹介をしてください。\n一足す一はいくつですか。'
@@ -69,6 +70,7 @@ class Orb:
 class Window:
     def __init__(self, cfg):
         self.cfg = cfg
+        self.language = system_language()
         self.root = tk.Tk()
         self.root.title('ailia  ·  Voice Agent')
         self.root.geometry(f'600x{min(782, self.root.winfo_screenheight()-68)}')
@@ -121,13 +123,25 @@ class Window:
         for num, step in [(4, -1), (5, 1)]:
             root.bind(f'<Button-{num}>', lambda _, s=step: outer.yview_scroll(s, 'units'))
         frame.columnconfigure(1, weight=1)
+        self.captions = {}
+        self.localized_menus = {}
+        self.languages = {}
+        switch = tk.Frame(frame, bg='#28282d', padx=2, pady=2)
+        switch.grid(row=0, column=1, sticky='e', padx=6)
+        for code, name in [('en', 'English'), ('ja', '日本語')]:
+            btn = tk.Button(switch, text=name, command=lambda lang=code: self.set_language(lang),
+                            font=('sans', -13), relief='flat', bd=0, highlightthickness=0,
+                            padx=12, pady=6, cursor='hand2')
+            btn.pack(side='left')
+            self.languages[code] = btn
 
         def label(text, i, size=12, color='white', wide=False):
-            tk.Label(frame, text=text, bg='#101013', fg=color, font=('sans', -size),
-                     anchor='w', justify='left', wraplength=360).grid(
-                         row=i, column=0, columnspan=2 if wide else 1, sticky='ew', pady=4, padx=5)
+            widget = tk.Label(frame, text=text, bg='#101013', fg=color, font=('sans', -size),
+                              anchor='w', justify='left', wraplength=470 if wide else 215)
+            self.captions[widget] = text
+            widget.grid(row=i, column=0, columnspan=2 if wide else 1, sticky='ew', pady=4, padx=5)
 
-        label('Voice Agent', 0, 27, wide=True)
+        label('Voice Agent', 0, 27)
         label(error or '話しかけると応答します。約1秒間の無音で自動送信します。', 1, 13,
               '#ffafa9' if error else '#b8b8bf', True)
         self.values = {}
@@ -143,6 +157,9 @@ class Window:
             label(caption, i, 14, '#d4d4d8')
             v = self.values[key] = tk.StringVar(value=getattr(self.cfg, key) or choices[0])
             menu = ttk.Combobox(frame, values=choices, textvariable=v, state='readonly')
+            if key in ('camera', 'language'):
+                names = ['日本語', '自動判定'] if key == 'language' else choices
+                self.localized_menus[key] = (menu, choices, names)
             menu.grid(row=i, column=1, sticky='ew', pady=4, padx=6)
             menu.bind('<<ComboboxSelected>>', self.sync)
         for i, (key, caption) in enumerate([('mtp','MTP（生成の高速化）'),('switching','QNN Graph Switching'),
@@ -153,6 +170,7 @@ class Window:
                                  highlightthickness=0, fg='white', selectcolor='#35353c', font=('sans', -14))
             box.grid(row=i, column=0, columnspan=2, sticky='w', pady=2)
             self.widgets[key] = box
+            self.captions[box] = caption
         self.queries = tk.Text(frame, height=3, width=32, bg='#252528', fg='white',
                                insertbackground='white', font=('sans', -14), highlightthickness=0, relief='flat', padx=10, pady=9)
         self.queries.grid(row=13, column=0, columnspan=2, sticky='ew', pady=4)
@@ -162,8 +180,25 @@ class Window:
         self.sync()
         label('使えるツール', 14, 15, wide=True)
         label('「エアコンを20度にして」  サンプル内の設定変更\n「写真を撮影してください」  許可したカメラで撮影', 15, 13, '#b8b8bf', True)
-        tk.Button(root, text='開始', command=self.start, font=('sans', -16, 'bold'),
-                  bg='white', fg='black', relief='flat', pady=10).pack(before=outer, side='bottom', fill='x')
+        self.start_button = tk.Button(root, text='開始', command=self.start, font=('sans', -16, 'bold'),
+                  bg='white', fg='black', relief='flat', pady=10)
+        self.start_button.pack(before=outer, side='bottom', fill='x')
+        self.captions[self.start_button] = '開始'
+        self.set_language(self.language)
+
+    def set_language(self, code):
+        self.language = code
+        for lang, button in self.languages.items():
+            button.configure(bg='white' if lang == code else '#28282d',
+                             fg='black' if lang == code else '#d4d4d8')
+        for widget, text in self.captions.items():
+            widget.configure(text=translate(text, code))
+        # Preserve selection by index; display labels are not SDK parameter values.
+        for menu, choices, names in self.localized_menus.values():
+            selected = menu.current()
+            menu.configure(values=[translate(name, code) for name in names])
+            if selected >= 0:
+                menu.current(selected)
 
     def sync(self, *_):
         v = self.values
@@ -183,7 +218,12 @@ class Window:
     def start(self):
         cfg = copy.copy(self.cfg)
         for key, v in self.values.items():
-            setattr(cfg, key, v.get())
+            value = v.get()
+            if key in self.localized_menus:
+                menu, choices, _ = self.localized_menus[key]
+                if menu.current() >= 0:
+                    value = choices[menu.current()]
+            setattr(cfg, key, value)
         if cfg.camera == '許可しない':
             cfg.camera = None
         cfg.query = [s.strip() for s in self.queries.get('1.0', 'end').splitlines() if s.strip()] if cfg.test else []
@@ -242,7 +282,7 @@ class Window:
     def controls(self, w, h):
         c = self.canvas
         c.delete('button')
-        c.itemconfigure(self.status, text=self.state)
+        c.itemconfigure(self.status, text=translate(self.state, self.language))
         y = h-56
         for x, color in [(w-56, '#222222'), (w//2, 'white')]:
             if x == w//2 and self.state in ('準備中','テスト完了','終了中'):
@@ -326,7 +366,7 @@ class Window:
                     self.ready = False
                     self.state = v
                 elif k == 'temperature':
-                    c.itemconfigure(self.temp, text=f'エアコン {v:g}°C')
+                    c.itemconfigure(self.temp, text=f"{translate('エアコン', self.language)} {v:g}°C")
                 elif k == 'progress':
                     c.itemconfigure(self.progress, text=v)
                 elif k == 'photo':

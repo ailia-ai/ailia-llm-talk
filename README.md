@@ -59,6 +59,10 @@ QNN の標準構成は sm7635 です。ファイル名中の mt8371 を sm7635 �
 
 ## 使い方
 
+設定画面右上の **English / 日本語** で表示言語を切り替えられます。起動時は OS の言語設定（LC_ALL、LC_MESSAGES、LANGUAGE、LANG の順）が日本語の場合のみ日本語、それ以外は英語で表示します。設定画面に戻っても選択は維持され、アプリを再起動すると OS の設定に戻ります。表示言語を変更しても、認識言語・テスト文・対話プロンプトは変わりません。
+
+Use **English / 日本語** in the upper right of the setup screen to change the interface language. The app starts in Japanese only for a Japanese system locale. Speech recognition and the Japanese conversation prompt are independent of this setting.
+
 ```sh
 python3 main.py
 python3 main.py --backend neuron --neuron-soc mt8371 --whisper large-v3-turbo --start

@@ -1,0 +1,70 @@
+"""Display strings only. SDK settings, test utterances and chat stay independent."""
+import os
+import re
+
+
+def system_language(env=None):
+    """Read the Linux session's message locale, never the numeric or encoding locale."""
+    env = os.environ if env is None else env
+    for key in ('LC_ALL', 'LC_MESSAGES', 'LANGUAGE', 'LANG'):
+        value = env.get(key, '').split(':')[0].strip()
+        if value:
+            return 'ja' if re.split(r'[-_.@]', value)[0].lower() == 'ja' else 'en'
+    return 'en'
+
+
+EN = {
+    '話しかけると応答します。約1秒間の無音で自動送信します。':
+        'Speak to begin. A one-second pause sends your message.',
+    '音声認識モデル': 'Speech recognition model',
+    '音声認識のバックエンド': 'Speech recognition backend',
+    '音声認識の言語': 'Recognition language',
+    '日本語': 'Japanese',
+    '自動判定': 'Auto-detect',
+    'テキスト生成のバックエンド': 'Text generation backend',
+    '撮影に使うカメラ': 'Camera',
+    '許可しない': 'Off',
+    'MTP（生成の高速化）': 'MTP (faster generation)',
+    '応答を読み上げる': 'Read responses aloud',
+    'テスト：GPT-SoVITS 合成音声': 'Test with synthesized speech (GPT-SoVITS)',
+    '使えるツール': 'Available tools',
+    '「エアコンを20度にして」  サンプル内の設定変更\n「写真を撮影してください」  許可したカメラで撮影':
+        'Adjust the simulated air conditioner temperature.\nTake a photo with the selected camera.',
+    '開始': 'Start',
+    '準備中': 'Preparing',
+    '音声待機中': 'Listening',
+    'テスト音声を合成中': 'Synthesizing test audio',
+    '次のテスト音声を待機中': 'Waiting for test audio',
+    'テスト音声を再生中': 'Playing test audio',
+    '音声認識中': 'Transcribing',
+    '考え中': 'Thinking',
+    '音声合成中': 'Synthesizing speech',
+    '発話中': 'Speaking',
+    '中止中': 'Cancelling',
+    'テスト完了': 'Test complete',
+    '終了中': 'Ending session',
+    'エアコン': 'AC',
+    'テスト音声を1行以上入力してください': 'Enter at least one test phrase.',
+    'テスト音声を認識できませんでした': 'Could not transcribe the test audio.',
+    '無音区間でVADが作動しました': 'The voice detector triggered during silence.',
+    'Silero VADがテスト音声の終了を検出できませんでした': 'Silero VAD did not detect the end of the test audio.',
+    'マイクがありません。USBマイクを接続するかテスト入力を選んでください。':
+        'No microphone found. Connect a USB microphone or select synthesized test speech.',
+    'マイク入力が停止しました': 'Microphone input stopped.',
+    '音声を再生できません': 'Could not play audio.',
+    'カメラが許可されていません': 'Camera access is disabled.',
+    '設定温度は有限の数値で指定してください': 'Enter a finite temperature.',
+    '対話がコンテキストに収まりません': 'The conversation exceeds the context window.',
+    '応答が空でした': 'The assistant returned an empty response.',
+    'ツールの呼び出しが上限に達しました': 'Tool call limit reached.',
+    'モデルがありません': 'Model not found',
+    'Whisperの入力が未処理です': 'Whisper has unprocessed input.',
+    '音声合成結果が空かモノラルではありません': 'Expected non-empty mono speech audio.',
+}
+
+
+def translate(text, language):
+    if language == 'ja':
+        return text
+    key, sep, detail = text.partition(': ')
+    return EN.get(key, key) + sep + detail
