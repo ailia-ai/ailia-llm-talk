@@ -1,6 +1,6 @@
 # ailia LLM Talk
 
-Linux ARM64 向けのオフラインデモです。[ailia-models-kotlin の neuron ブランチ](https://github.com/ailia-ai/ailia-models-kotlin/tree/c38be5f) に合わせて、最初の設定画面で6種類のデモを選べます。初期選択は **Voice Agent** です。カードを選んで「開始」を押します。画面下部に使用モデルとバックエンドを表示します。変更する場合は「詳細設定」を開きます。
+Linux ARM64 向けのオフラインデモです。[ailia-models-kotlin の neuron ブランチ](https://github.com/ailia-ai/ailia-models-kotlin/tree/c38be5f) に合わせて、最初の設定画面で6種類のデモを選べます。初期選択は **Voice Agent** です。カードを選んで「開始」を押します。モデルとバックエンドは「詳細設定」で変更できます。
 
 | デモ | 入力と操作 | 読み込むモデル |
 |---|---|---|
@@ -11,7 +11,7 @@ Linux ARM64 向けのオフラインデモです。[ailia-models-kotlin の neur
 | Tool Use | テキストでエアコンの設定温度を変更。関数の実行結果を表示 | Gemma 4 |
 | Speech2Text | マイクの連続認識、サンプル音声、または16ビットPCM WAVの文字起こし | Whisper、Silero VAD |
 
-テキスト入力では、質問を編集して Enter または「送信」で実行します。VLM と ALM は最初の質問にだけメディアを添付します。同じ画像や音声について続けて質問できます。「新しい会話」でモデルを開いたまま履歴を消去できます。質問例を押すと入力欄に反映され、送信前に編集できます。TTFT は質問処理開始から最初の空でない生成差分を取得するまでの時間です。
+テキスト入力では、質問を編集して Enter または「送信」で実行します。VLM と ALM は最初の質問にだけメディアを添付します。同じ画像や音声について続けて質問できます。「新しい会話」でモデルを開いたまま履歴を消去できます。LLM・VLM・ALM・Tool Use には各4個のプリセットがあります。矢印付きのボタンを押すとそのまま実行し、入力途中の文章は残ります。TTFT は質問処理開始から最初の空でない生成差分を取得するまでの時間です。
 
 - VLM と ALM は「ファイル変更」で入力を差し替えられます。「撮影」「録音開始」はカメラまたはマイクを設定画面で選んだ場合に表示されます。撮影・録音はボタンを押して開始します。新しい入力の読み込みが成功すると会話をリセットします。録音は最長15秒です。音声は「再生」で確認できます（`--mute` 指定時を除く）。
 - Speech2Text はマイク入力の一時停止と再開、ファイル入力の連続処理に対応します。「保存」で認識結果を UTF-8 テキストに書き出せます。Speech2Text のサンプルは英語のため言語を自動判定します。
@@ -75,7 +75,7 @@ QNN の標準構成は sm7635 です。ファイル名中の mt8391 を sm7635 �
 
 ## 使い方
 
-設定画面右上の **English / 日本語** で表示言語を切り替えられます。起動時は OS の言語設定（LC_ALL、LC_MESSAGES、LANGUAGE、LANG の順）が日本語の場合のみ日本語、それ以外は英語で表示します。設定画面に戻っても選択は維持され、アプリを再起動すると OS の設定に戻ります。質問例と初期入力は表示言語に合わせて切り替わります。認識言語・テスト文・明示した `--query` は変わりません。
+設定画面右上の **English / 日本語** で表示言語を切り替えられます。起動時は OS の言語設定（LC_ALL、LC_MESSAGES、LANGUAGE、LANG の順）が日本語の場合のみ日本語、それ以外は英語で表示します。設定画面に戻っても選択は維持され、アプリを再起動すると OS の設定に戻ります。プリセットは表示言語に合わせて切り替わります。認識言語・テスト文・明示した `--query` は変わりません。
 
 Use **English / 日本語** in the upper right of the setup screen to change the interface language. The app starts in Japanese only for a Japanese system locale. Speech recognition and the Japanese conversation prompt are independent of this setting.
 

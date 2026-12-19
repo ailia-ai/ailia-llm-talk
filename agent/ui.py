@@ -16,7 +16,7 @@ from .i18n import system_language, translate
 from .session import Session
 from .modes import MODES, SAMPLES
 from .panel import Panel
-from . import cards
+from . import cards, theme as t
 
 DEFAULT_QUERIES = 'こんにちは。自己紹介をしてください。\n一足す一はいくつですか。'
 
@@ -79,16 +79,19 @@ class Window:
         self.root.geometry(f'620x{min(726, self.root.winfo_screenheight()-68)}')
         style = ttk.Style(self.root)
         style.theme_use('clam')
-        style.configure('Vertical.TScrollbar', background='#35353c', troughcolor='#141419',
-                        bordercolor='#141419', lightcolor='#35353c', darkcolor='#35353c',
-                        arrowcolor='#b8b8bf', arrowsize=12)
-        style.configure('TCombobox', padding=6, arrowsize=15, arrowcolor='#d0d0d4',
-                        bordercolor='#35353a', lightcolor='#28282d', darkcolor='#28282d')
-        style.map('TCombobox', foreground=[('readonly', 'white')],
-                  fieldbackground=[('readonly', '#25252b')], background=[('readonly', '#25252b')],
-                  selectbackground=[('readonly', '#25252b')], selectforeground=[('readonly', 'white')])
-        self.root.option_add('*TCombobox*Listbox.background', '#25252b')
-        self.root.option_add('*TCombobox*Listbox.foreground', 'white')
+        style.configure('Vertical.TScrollbar', background=t.HOVER, troughcolor=t.BG,
+                        bordercolor=t.BG, lightcolor=t.HOVER, darkcolor=t.HOVER,
+                        arrowcolor=t.MUTED, arrowsize=12)
+        style.configure('TCombobox', padding=6, arrowsize=15, arrowcolor=t.MUTED,
+                        bordercolor=t.HOVER, lightcolor=t.FIELD, darkcolor=t.FIELD)
+        style.map('TCombobox', foreground=[('readonly', t.TEXT)],
+                  fieldbackground=[('readonly', t.FIELD)], background=[('readonly', t.FIELD)],
+                  selectbackground=[('readonly', t.FIELD)], selectforeground=[('readonly', t.TEXT)])
+        self.root.option_add('*TCombobox*Listbox.selectBackground', t.SELECTED)
+        self.root.option_add('*TCombobox*Listbox.selectForeground', t.ACCENT)
+        self.root.option_add('*TCombobox*Listbox.font', t.CONTROL)
+        self.root.option_add('*TCombobox*Listbox.background', t.FIELD)
+        self.root.option_add('*TCombobox*Listbox.foreground', t.TEXT)
         self.root.minsize(420, 530)
         self.root.configure(bg='black')
         self.root.protocol('WM_DELETE_WINDOW', self.quit)
@@ -121,14 +124,22 @@ class Window:
         self.session = self.panel = None
         self.root.title('ailia LLM Talk')
         root = self.root
-        outer = tk.Canvas(root, bg='#101013', highlightthickness=0)
+        outer = tk.Canvas(root, bg=t.BG, highlightthickness=0)
         scroll = ttk.Scrollbar(root, command=outer.yview)
         scroll.pack(side='right', fill='y')
         outer.configure(yscrollcommand=scroll.set)
         outer.pack(side='left', fill='both', expand=True)
-        frame = tk.Frame(outer, bg='#101013', padx=16, pady=14)
+        frame = tk.Frame(outer, bg=t.BG, padx=16, pady=14)
         area = outer.create_window(0, 0, anchor='nw', window=frame)
-        outer.bind('<Configure>', lambda ev: outer.itemconfigure(area, width=ev.width))
+        def resize(event):
+            outer.itemconfigure(area, width=event.width)
+            # Keep the compact layout on small screens and allow more touch space on large screens.
+            padding = min(23, max(5, (event.height - 490) // 10))
+            for card in self.cards.values():
+                card.configure(pady=padding)
+                card.caption.pack_configure(pady=(0, padding + 2))
+
+        outer.bind('<Configure>', resize)
         frame.bind('<Configure>', lambda _: outer.configure(scrollregion=outer.bbox('all')))
         for num, step in [(4, -1), (5, 1)]:
             root.bind(f'<Button-{num}>', lambda _, s=step: outer.yview_scroll(s, 'units'))
@@ -136,26 +147,24 @@ class Window:
         self.captions = {}
         self.localized_menus = {}
         self.languages = {}
-        switch = tk.Frame(frame, bg='#28282d', padx=2, pady=2)
+        switch = tk.Frame(frame, bg=t.FIELD, padx=2, pady=2)
         switch.grid(row=0, column=1, sticky='e', padx=6)
         for code, name in [('en', 'English'), ('ja', '日本語')]:
             btn = tk.Button(switch, text=name, command=lambda lang=code: self.set_language(lang),
-                            font=('sans', -13), relief='flat', bd=0, highlightthickness=0,
-                            padx=12, pady=6, cursor='hand2')
+                            **t.button())
             btn.pack(side='left')
             self.languages[code] = btn
 
-        def label(text, i, size=12, color='white', wide=False):
-            widget = tk.Label(frame, text=text, bg='#101013', fg=color, font=('sans', -size),
+        def label(text, i, font=t.CONTROL, color=t.TEXT, wide=False):
+            widget = tk.Label(frame, text=text, bg=t.BG, fg=color, font=font,
                               anchor='w', justify='left', wraplength=470 if wide else 215)
             self.captions[widget] = text
             widget.grid(row=i, column=0, columnspan=2 if wide else 1, sticky='ew', pady=4, padx=5)
 
             return widget
 
-        label('ailia LLM Talk', 0, 24)
-        self.hint = label(error or '話しかけると応答します。約1秒間の無音で自動送信します。', 1, 13,
-              '#ffafa9' if error else '#b8b8bf', True)
+        label('ailia LLM Talk', 0, t.TITLE)
+        self.hint = label('', 1, t.CONTROL, t.ERROR, True)
         self.values = {}
         self.widgets = {}
         self.setup_error = error
@@ -169,8 +178,7 @@ class Window:
             frame.update_idletasks()
             outer.yview_moveto(1 if self.expanded else 0)
 
-        self.details = tk.Button(frame, command=toggle, highlightthickness=0, bg='#24242c', fg='white',
-                                 relief='flat', pady=8, font=('sans', -14))
+        self.details = tk.Button(frame, command=toggle, **t.button())
         self.details.grid(row=5, column=0, columnspan=2, sticky='ew', padx=5, pady=8)
         fields = [
                   ('whisper','音声認識モデル',['tiny','base','small','medium','large-v3','large-v3-turbo']),
@@ -181,9 +189,9 @@ class Window:
                   ('voice','GPT-SoVITS V2 Pro',['neuron','qnn']),
                   ('camera','撮影に使うカメラ',['許可しない', *sorted(str(p) for p in Path('/dev').glob('video[0-9]*'))])]
         for i, (key, caption, choices) in enumerate(fields, 6):
-            label(caption, i, 14, '#d4d4d8')
+            label(caption, i)
             v = self.values[key] = tk.StringVar(value=getattr(self.cfg, key) or choices[0])
-            menu = ttk.Combobox(frame, values=choices, textvariable=v, state='readonly')
+            menu = ttk.Combobox(frame, values=choices, font=t.CONTROL, textvariable=v, state='readonly')
             if key in ('camera', 'language'):
                 names = ['日本語', '自動判定'] if key == 'language' else choices
                 self.localized_menus[key] = (menu, choices, names)
@@ -193,20 +201,18 @@ class Window:
         for i, (key, caption) in enumerate([('mtp','MTP（生成の高速化）'),('switching','QNN Graph Switching'),
                                             ('speak','応答を読み上げる'),('test','テスト：GPT-SoVITS 合成音声')], 13):
             v = self.values[key] = tk.BooleanVar(value=(self.cfg.mode == 'voiceagent' and bool(self.cfg.query)) if key=='test' else getattr(self.cfg, key))
-            box = tk.Checkbutton(frame, text=caption, variable=v, command=self.sync, bg='#101013',
-                                 activebackground='#101013', activeforeground='white',
-                                 highlightthickness=0, fg='white', selectcolor='#35353c', font=('sans', -14))
+            box = tk.Checkbutton(frame, text=caption, variable=v, command=self.sync, bg=t.BG,
+                                 activebackground=t.BG, activeforeground=t.ACCENT, disabledforeground=t.DISABLED,
+                                 highlightthickness=0, fg=t.TEXT, selectcolor=t.HOVER, font=t.CONTROL)
             box.grid(row=i, column=0, columnspan=2, sticky='w', pady=2)
             self.widgets[key] = box
             self.captions[box] = caption
-        self.queries = tk.Text(frame, height=3, width=32, bg='#252528', fg='white',
-                               insertbackground='white', font=('sans', -14), highlightthickness=0, relief='flat', padx=10, pady=9)
+        self.queries = tk.Text(frame, height=3, width=32, bg=t.FIELD, fg=t.TEXT,
+                               insertbackground=t.TEXT, font=t.CONTROL, highlightthickness=0, relief='flat', padx=10, pady=9)
         self.queries.grid(row=17, column=0, columnspan=2, sticky='ew', pady=4)
         self.queries.insert('1.0', '\n'.join(self.cfg.query or []) if self.cfg.mode == 'voiceagent' and self.cfg.query else DEFAULT_QUERIES)
         self.current = self.cfg.gemma
         self.speak = self.cfg.speak
-        label('使えるツール', 18, 15, wide=True)
-        label('「エアコンを20度にして」  サンプル内の設定変更\n「写真を撮影してください」  許可したカメラで撮影', 19, 13, '#b8b8bf', True)
         self.file = self.cfg.input
         if self.cfg.mode in SAMPLES and self.file == str(Path(self.cfg.assets) / SAMPLES[self.cfg.mode]):
             self.file = None
@@ -220,34 +226,30 @@ class Window:
             source = 'mic'
         self.media = tk.StringVar(value=source)
         self.sources = {}
-        label('入力', 3, 14, '#d4d4d8')
-        source_row = tk.Frame(frame, bg='#101013')
+        label('入力', 3)
+        source_row = tk.Frame(frame, bg=t.BG)
         source_row.grid(row=3, column=1, sticky='ew')
         for key, title in [('sample', 'サンプル'), ('file', 'ファイル'), ('mic', 'マイク'), ('camera', 'カメラ')]:
             radio = tk.Radiobutton(source_row, text=title, variable=self.media, value=key,
-                                   command=self.sync, bg='#101013', fg='white', selectcolor='#35353c',
-                                   activebackground='#101013', activeforeground='white', font=('sans', -13))
+                                   command=self.sync, bg=t.BG, fg=t.TEXT, selectcolor=t.HOVER,
+                                   activebackground=t.BG, activeforeground=t.ACCENT, font=t.CONTROL)
             radio.pack(side='left')
             self.sources[key] = radio
             self.captions[radio] = title
-        self.choose = tk.Button(frame, command=self.browse, bg='#28282d', fg='white', relief='flat', pady=7)
+        self.choose = tk.Button(frame, command=self.browse, **t.button())
         self.choose.grid(row=4, column=0, columnspan=2, sticky='ew', padx=6)
-        self.rows = {i: frame.grid_slaves(row=i) for i in range(3, 20) if i != 5}
+        self.rows = {i: frame.grid_slaves(row=i) for i in range(3, 18) if i != 5}
         self.last_mode = self.cfg.mode
-        self.summary = tk.Label(root, font=('sans', -13), bg='#19191e', fg='#b9c4d6',
-                                wraplength=380, pady=9)
-        self.start_button = tk.Button(root, text='開始', command=self.start, font=('sans', -16, 'bold'),
-                  bg='white', fg='black', relief='flat', pady=10)
+        self.start_button = tk.Button(root, text='開始', command=self.start, **t.button(t.PRIMARY))
         self.start_button.pack(before=scroll, side='bottom', fill='x')
-        self.summary.pack(before=scroll, side='bottom', fill='x')
         self.captions[self.start_button] = '開始'
         self.set_language(self.language)
 
     def set_language(self, code):
         self.language = code
         for lang, button in self.languages.items():
-            button.configure(bg='white' if lang == code else '#28282d',
-                             fg='black' if lang == code else '#d4d4d8')
+            button.configure(**(t.CHOICE if lang == code else t.SECONDARY),
+                             highlightbackground=t.ACCENT if lang == code else t.BG)
         for widget, text in self.captions.items():
             widget.configure(text=translate(text, code))
         # Preserve selection by index; display labels are not SDK parameter values.
@@ -284,16 +286,17 @@ class Window:
         if mode != self.last_mode:
             self.media.set('mic' if mode == 'speech2text' else 'sample')
             self.setup_error = ''
-            self.hint.configure(fg='#b8b8bf')
             self.last_mode = mode
-        hints = {
-            'voiceagent': '話しかけると応答します。約1秒間の無音で自動送信します。',
-            'llm': 'テキストで Gemma 4 と会話します。',
-            'tooluse': 'デモ用エアコンの設定温度を変更できます。',
-            'vlm': '画像を選ぶか、カメラで撮影して質問します。',
-            'alm': '音声について質問します。マイクは最大15秒間録音します。',
-            'speech2text': 'マイクまたは WAV ファイルの音声を文字にします。'}
-        self.hint.configure(text=translate(self.setup_error or hints[mode], self.language))
+        if self.setup_error == 'カメラが許可されていません' and (
+                self.media.get() != 'camera' or self.widgets['camera'].current() > 0):
+            self.setup_error = ''
+        if self.setup_error:
+            self.hint.configure(text=translate(self.setup_error, self.language))
+            self.hint.grid()
+        else:
+            self.hint.grid_remove()
+        self.sources['mic'].configure(text=translate('マイク（最大15秒）' if mode == 'alm' else 'マイク',
+                                                     self.language))
         cards.render(self.cards, mode, self.language)
         self.details.configure(text=('−  ' if self.expanded else '+  ') + translate('詳細設定', self.language))
         visible = {14}
@@ -305,7 +308,7 @@ class Window:
             visible.update((9, 10, 13))
             backends.append('llm')
         if mode == 'voiceagent':
-            visible.update((11, 12, 15, 16, 17, 18, 19))
+            visible.update((11, 12, 15, 16, 17))
             backends.append('voice')
         if not v['test'].get():
             visible.discard(17)
@@ -332,12 +335,6 @@ class Window:
                     widget.grid()
                 else:
                     widget.grid_remove()
-        names = {'llm': 'Gemma 4 ' + self.current.upper(), 'voice': 'GPT-SoVITS',
-                 'speech': 'Whisper ' + v['whisper'].get()}
-        enabled = [key for key in backends if key != 'voice' or v['speak'].get() or v['test'].get()]
-        backend_names = list(dict.fromkeys(v[key].get() for key in enabled))
-        self.summary.configure(text='  ·  '.join(names[key] for key in enabled) +
-                               '\n' + ' + '.join(backend_names).upper())
         has_qnn = any(v[k].get() == 'qnn' for k in backends)
         if not has_qnn:
             self.widgets['switching'].grid_remove()
@@ -371,7 +368,8 @@ class Window:
             if self.media.get() != 'camera':
                 cfg.camera = None
             elif not cfg.camera:
-                self.hint.configure(text=translate('カメラが許可されていません', self.language))
+                self.setup_error = 'カメラが許可されていません'
+                self.sync()
                 return
         cfg.test = cfg.mode == 'voiceagent' and cfg.test
         previous = self.cfg
@@ -400,18 +398,18 @@ class Window:
         self.canvas = c = tk.Canvas(self.root, bg='black', highlightthickness=0)
         c.pack(fill='both', expand=True)
         if not self.cfg.query:
-            reset = tk.Button(c, text=translate('新しい会話', self.language), bg='#212128', fg='white',
-                              relief='flat', pady=8, padx=10, command=self.restart)
+            reset = tk.Button(c, text=translate('新しい会話', self.language),
+                              command=self.restart, **t.button())
             reset.place(x=20, rely=1, y=-56, anchor='w')
         self.shape = c.create_image(0, 0)
-        self.status = c.create_text(0, 0, fill='#d4d4d8', font=('sans', -17))
-        self.temp = c.create_text(0, 0, fill='white', font=('sans', -15), anchor='nw')
+        self.status = c.create_text(0, 0, fill=t.STATUS, font=t.CONTROL)
+        self.temp = c.create_text(0, 0, fill=t.MUTED, font=t.NOTE, anchor='nw')
         self.thumb = c.create_image(0, 0, anchor='ne')
-        self.progress = c.create_text(0, 0, fill='#a1a1aa', font=('sans', -14))
-        self.transcript = tk.Text(c, bg='black', fg='#f5f5f5', relief='flat', borderwidth=0,
-                                  highlightthickness=0, wrap='char', font=('sans', -22), spacing3=5,
+        self.progress = c.create_text(0, 0, fill=t.MUTED, font=t.NOTE)
+        self.transcript = tk.Text(c, bg='black', fg=t.TEXT, relief='flat', borderwidth=0,
+                                  highlightthickness=0, wrap='char', font=t.BODY, spacing3=5,
                                   cursor='arrow', state='disabled')
-        self.transcript.tag_configure('user', foreground='#a1a1aa', font=('sans', -17), spacing3=21)
+        self.transcript.tag_configure('user', foreground=t.USER, font=t.BODY, spacing3=21)
         self.input = self.answer = ''
         self.dirty = True
         c.bind('<Configure>', self.layout)
@@ -453,19 +451,21 @@ class Window:
         c.delete('button')
         c.itemconfigure(self.status, text=translate(self.state, self.language))
         y = h-56
-        for x, color in [(w-56, '#222222'), (w//2, 'white')]:
+        action = t.ACCENT if self.state == '音声待機中' else t.STOP
+        for x, color in [(w-56, t.SURFACE), (w//2, action)]:
             if x == w//2 and self.state in ('準備中','テスト完了','終了中'):
                 continue
             if x == w//2 and self.state == '音声待機中' and not self.ready:
-                color = '#555555'
+                color = t.FIELD
             c.create_oval(x-32,y-32,x+32,y+32,fill=color,outline='',tags='button')
             if x != w//2:
                 for a in (-9,9):
-                    c.create_line(x-9,y+a,x+9,y-a,fill='white',width=2,tags='button')
+                    c.create_line(x-9,y+a,x+9,y-a,fill=t.TEXT,width=2,tags='button')
             elif self.state == '音声待機中':
-                c.create_polygon(x-10,y-10,x+14,y,x-10,y+10,x-7,y+1,x+3,y,x-7,y-1,tags='button')
+                c.create_polygon(x-10,y-10,x+14,y,x-10,y+10,x-7,y+1,x+3,y,x-7,y-1,
+                                 fill=t.INK if self.ready else t.DISABLED, tags='button')
             else:
-                c.create_rectangle(x-8,y-8,x+8,y+8, fill='black', tags='button')
+                c.create_rectangle(x-8,y-8,x+8,y+8, fill=t.INK, tags='button')
         txt = self.transcript
         txt.configure(state='normal')
         txt.delete('1.0','end')

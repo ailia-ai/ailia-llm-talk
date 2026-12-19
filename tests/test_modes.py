@@ -77,6 +77,7 @@ class ModeWindow(unittest.TestCase):
         for mode in MODES:
             w.cards[mode].invoke()
             w.root.update()
+            self.assertFalse(w.hint.winfo_ismapped())
             self.assertFalse(w.widgets['gemma'].winfo_ismapped())
             w.details.invoke()
             w.root.update()
@@ -101,7 +102,8 @@ class ModeWindow(unittest.TestCase):
             w.worker.join()
         panel = w.panel
         panel.event('state', '入力準備')
-        self.assertEqual(panel.entry.get(), 'Describe the contents of this audio.')
+        self.assertEqual(panel.entry.get(), '')
+        self.assertTrue(all(b['state'] == 'disabled' for b in panel.presets))
         self.assertEqual(panel.play['state'], 'disabled')
         panel.capture.invoke()
         self.assertEqual(w.session.requests.get_nowait(), ('replace', None))
@@ -115,3 +117,49 @@ class ModeWindow(unittest.TestCase):
         self.assertEqual(panel.capture['text'], 'Record again')
         self.assertEqual(panel.play['state'], 'normal')
         w.end()
+
+    def test_camera_error_is_visible_only_when_needed(self):
+        from agent.ui import Window
+        w = Window(parse(['--mode', 'vlm']))
+        self.addCleanup(w.root.destroy)
+        w.sources['camera'].invoke()
+        w.start()
+        w.root.update()
+        self.assertTrue(w.hint.winfo_ismapped())
+        w.set_language('en')
+        self.assertEqual(w.hint['text'], 'Camera access is disabled.')
+        w.sources['sample'].invoke()
+        w.root.update()
+        self.assertFalse(w.hint.winfo_ismapped())
+
+    def test_one_click_presets_keep_drafts_and_prevent_double_submission(self):
+        from agent.ui import Window
+        from agent.presets import presets
+        from agent import theme
+        w = Window(parse([]))
+        self.addCleanup(w.root.destroy)
+        for mode in ('llm', 'vlm', 'alm', 'tooluse'):
+            for lang in ('ja', 'en'):
+                w.set_language(lang)
+                w.cards[mode].invoke()
+                with patch.object(w, 'run_session'):
+                    w.start()
+                    w.worker.join()
+                panel = w.panel
+                panel.event('state', '入力待ち')
+                self.assertEqual(panel.action['state'], 'disabled')
+                panel.entry.insert(0, 'draft')
+                self.assertEqual(panel.action['state'], 'normal')
+                self.assertEqual(len(panel.presets), 4)
+                for button, (caption, prompt) in zip(panel.presets, presets(mode, lang)):
+                    panel.event('state', '入力待ち')
+                    self.assertEqual(panel.action['bg'], theme.ACCENT)
+                    self.assertIn(caption, button['text'])
+                    button.invoke()
+                    button.invoke()
+                    self.assertEqual(w.session.requests.get_nowait(), prompt)
+                    self.assertTrue(w.session.requests.empty())
+                    self.assertEqual(panel.entry.get(), 'draft')
+                    panel.event('state', '考え中')
+                    self.assertEqual(panel.action['bg'], theme.STOP)
+                w.end()

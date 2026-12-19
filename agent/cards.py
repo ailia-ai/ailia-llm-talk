@@ -3,11 +3,12 @@ import io
 import tkinter as tk
 from PIL import Image, ImageDraw
 from .modes import MODES
+from . import theme as t
 from .i18n import translate
 
 CAPTIONS = {
     'voiceagent': '音声で会話', 'llm': 'テキストで会話', 'vlm': '画像について質問',
-    'alm': '音声について質問', 'tooluse': 'エアコンを操作', 'speech2text': '音声を文字に',
+    'alm': '音声について質問', 'tooluse': 'エアコンを操作', 'speech2text': '音声認識',
 }
 
 
@@ -47,19 +48,24 @@ def icon(mode, color):
 
 
 def selector(parent, value, sync):
-    grid = tk.Frame(parent, bg='#101013')
+    grid = tk.Frame(parent, bg=t.BG)
     grid.grid(row=2, column=0, columnspan=2, sticky='ew', pady=8)
     grid.columnconfigure((0, 1), weight=1, uniform='card')
     cards = {}
     for i, mode in enumerate(MODES):
-        card = tk.Radiobutton(grid, variable=value, value=mode, command=sync,
+        tile = tk.Frame(grid, highlightthickness=2)
+        tile.grid(row=i//2, column=i%2, sticky='ew', padx=5, pady=5)
+        card = tk.Radiobutton(tile, variable=value, value=mode, command=sync,
                               indicatoron=False, compound='top', relief='flat', offrelief='flat',
-                              font=('sans', -15, 'bold'), cursor='hand2', pady=10, padx=0,
-                              bg='#212128', fg='#ececf3', selectcolor='#18374b',
-                              activebackground='#254255', activeforeground='white',
-                              highlightthickness=2, highlightcolor='white', bd=0)
-        card.icons = [icon(mode, color) for color in ('#b6b9cc', '#96dfff')]
-        card.grid(row=i//2, column=i%2, sticky='ew', padx=5, pady=5)
+                              font=t.HEADING, cursor='hand2', pady=5, padx=0, text=MODES[mode],
+                              selectcolor=t.SELECTED, highlightthickness=1,
+                              highlightcolor=t.TEXT, bd=0)
+        card.icons = [icon(mode, color) for color in (t.MUTED, t.ACCENT)]
+        card.pack(fill='x')
+        card.caption = tk.Label(tile, font=t.NOTE, cursor='hand2')
+        card.caption.pack(fill='x', pady=(0, 7))
+        for part in (tile, card.caption):
+            part.bind('<Button-1>', lambda _, button=card: button.invoke())
         cards[mode] = card
     return cards
 
@@ -67,5 +73,9 @@ def selector(parent, value, sync):
 def render(cards, selected, language):
     for mode, card in cards.items():
         active = mode == selected
-        card.configure(image=card.icons[active], highlightbackground='#86d6ff' if active else '#212128',
-                       text=MODES[mode] + '\n' + translate(CAPTIONS[mode], language))
+        bg = t.SELECTED if active else t.SURFACE
+        card.master.configure(bg=bg, highlightbackground=t.ACCENT if active else bg)
+        card.configure(image=card.icons[active], bg=bg, fg=t.TEXT, highlightbackground=bg,
+                       activebackground=t.SELECTED_HOVER if active else t.HOVER, activeforeground=t.TEXT)
+        card.caption.configure(text=translate(CAPTIONS[mode], language), bg=bg,
+                               fg=t.ACCENT if active else t.MUTED)
