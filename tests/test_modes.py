@@ -1,0 +1,90 @@
+import base64
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from agent.dialogue import Cancelled
+from agent.modes import Chat, MODES, AC
+from agent.sdk import Gemma
+from agent.session import Session
+from main import parse
+
+
+class Modes(unittest.TestCase):
+    def test_default_and_model_dependencies(self):
+        self.assertEqual(parse([]).mode, 'voiceagent')
+        for mode in MODES:
+            if mode == 'speech2text':
+                continue
+            model = MagicMock()
+            with self.subTest(mode=mode), patch('agent.sdk.model_path', side_effect=str):
+                Gemma.open(model, parse(['--mode', mode, '--no-mtp']))
+                opened = [c.args[0] for c in model.call.call_args_list]
+                self.assertEqual('OpenMultimodalProjectorFileA' in opened, mode in ('voiceagent', 'vlm', 'alm'))
+                self.assertNotIn('OpenMtpModelFileA', opened)
+
+    def test_standalone_sessions(self):
+        for mode in ('speech2text', 'llm', 'vlm', 'alm', 'tooluse'):
+            with self.subTest(mode=mode), patch('agent.session.Speech') as speech, \
+                    patch('agent.session.Gemma') as gemma, patch('agent.session.Synth') as synth, \
+                    patch('agent.session.Chat') as chat, patch.object(Session, 'read_media'):
+                args = ['--mode', mode, '--headless']
+                if mode == 'speech2text':
+                    args += ['--input', str(Path(__file__).parents[1] / 'reference_audio_captured_by_ax.wav')]
+                Session(parse(args), MagicMock()).run()
+                synth.assert_not_called()
+                self.assertEqual(speech.called, mode == 'speech2text')
+                self.assertEqual(gemma.called, mode != 'speech2text')
+                self.assertEqual(chat.return_value.answer.called, mode != 'speech2text')
+
+    def test_media_order_and_followup(self):
+        for mode, kinds in [('vlm', ['image', 'text']), ('alm', ['text', 'audio'])]:
+            model = MagicMock()
+            model.string.return_value = b'{"role":"assistant","content":"OK"}'
+            chat = Chat(model, mode, MagicMock(), b'media')
+            chat.answer('first', lambda: None)
+            chat.answer('again', lambda: None)
+            content = chat.history[0]['content']
+            self.assertEqual([p['type'] for p in content], kinds)
+            self.assertEqual(base64.b64decode(next(p['data'] for p in content if 'data' in p)), b'media')
+            self.assertEqual(chat.history[2]['content'], 'again')
+            self.assertEqual(json.loads(model.call.call_args.args[1]), chat.history[:-1])
+
+    def test_tool_result_and_rollback(self):
+        model, emit = MagicMock(), MagicMock()
+        call = dict(id='a', type='function', function=dict(name=AC, arguments='{"temperature":20}'))
+        model.string.side_effect = [json.dumps(dict(role='assistant', tool_calls=[call])),
+                                    '{"role":"assistant","content":"OK"}']
+        chat = Chat(model, 'tooluse', emit)
+        chat.answer('20°C', lambda: None)
+        emit.assert_any_call('temperature', 20)
+        self.assertEqual(chat.history[2]['tool_call_id'], 'a')
+        self.assertEqual(json.loads(chat.history[2]['content'])['temperature'], 20)
+        with self.assertRaises(Cancelled):
+            chat.answer('stop', MagicMock(side_effect=Cancelled))
+        self.assertEqual(len(chat.history), 4)
+
+
+@unittest.skipUnless(sys.platform == 'linux' and os.environ.get('DISPLAY'), 'requires X11')
+class ModeWindow(unittest.TestCase):
+    def test_each_mode_can_open_and_return(self):
+        from agent.ui import Window
+        w = Window(parse([]))
+        self.addCleanup(w.root.destroy)
+        for mode in MODES:
+            w.widgets['mode'].current(list(MODES).index(mode))
+            w.sync()
+            w.root.update()
+            self.assertEqual(bool(w.widgets['voice'].winfo_ismapped()), mode == 'voiceagent')
+            self.assertEqual(bool(w.widgets['whisper'].winfo_ismapped()), mode in ('voiceagent', 'speech2text'))
+            self.assertEqual(bool(w.widgets['gemma'].winfo_ismapped()), mode != 'speech2text')
+            with patch.object(w, 'run_session'):
+                w.start()
+                w.worker.join()
+            self.assertEqual(w.cfg.mode, mode)
+            w.root.update()
+            w.end()
+            self.assertIsNone(w.session)

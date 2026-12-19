@@ -1,6 +1,17 @@
 # ailia LLM Talk
 
-Linux ARM64 向けのオフライン音声対話アプリです。[ailia-models-kotlin の Voice Agent](https://github.com/ailia-ai/ailia-models-kotlin/tree/c38be5f) に合わせて、Whisper、Gemma 4、GPT-SoVITS V2 Pro を同時に開きます。各モデルで Neuron または QNN を選択します。
+Linux ARM64 向けのオフラインデモです。[ailia-models-kotlin の neuron ブランチ](https://github.com/ailia-ai/ailia-models-kotlin/tree/c38be5f) に合わせて、最初の設定画面で6種類のデモを選べます。初期選択は **Voice Agent** です。
+
+| デモ | 入力と操作 | 読み込むモデル |
+|---|---|---|
+| Voice Agent | マイクで話しかける、または合成音声でテスト | Whisper、Silero VAD、Gemma 4、mmproj、GPT-SoVITS（読み上げまたはテスト時） |
+| LLM | テキストで会話 | Gemma 4 |
+| VLM | サンプル画像、画像ファイル、カメラ撮影のいずれかを選び、画像について質問 | Gemma 4、mmproj |
+| ALM | サンプル音声、WAV、マイク録音（最長15秒）のいずれかを選び、音声について質問 | Gemma 4、mmproj |
+| Tool Use | テキストでエアコンの設定温度を変更。関数の実行結果を表示 | Gemma 4 |
+| Speech2Text | マイクの連続認識、サンプル音声、または16ビットPCM WAVの文字起こし | Whisper、Silero VAD |
+
+テキスト入力では、質問を編集して Enter または「送信」で実行します。VLM と ALM は最初の質問にだけメディアを添付します。同じ画像や音声について続けて質問できます。入力を変更するときは「設定」で会話を終了して選び直してください。Speech2Text のサンプルは英語のため言語を自動判定します。
 
 ![Genio 520 での発話画面](docs/voice-agent.png)
 
@@ -33,7 +44,7 @@ SDK のコールバック構造体を生成する小さな共有ライブラリ�
 
 ### モデルの配置例
 
-Genio 520 の標準構成です。変換済みの各モデルを models に配置します。prepare_assets.py は辞書と補助モデルだけを assets に取得します。起動時のネットワークアクセスはありません。
+Genio 520 の標準構成です。変換済みの各モデルを models に配置します。prepare_assets.py は辞書、補助モデル、Kotlin 版のサンプル画像と音声を assets に取得します。既存環境でサンプルだけを追加するには `python3 prepare_assets.py --samples-only` を実行してください。起動時のネットワークアクセスはありません。
 
 ```text
 models/
@@ -43,6 +54,8 @@ models/
   gemma4-e2b-mt8391-int16-mmproj.neuron
   gpt_sovits_v2_pro_mt8391_int16.neuron
 assets/
+  person.jpg
+  demo.wav
   silero_vad_v6_2.onnx
   user.dict
   g2p_en/                       # 英語の読み上げ用辞書と G2P モデル
@@ -53,7 +66,7 @@ assets/
     sv.onnx
 ```
 
-Silero VAD は [v6.2](https://storage.googleapis.com/ailia-models/silero-vad/silero_vad_v6_2.onnx) を使います。日本語の参照音声には同梱の reference_audio_captured_by_ax.wav を使用します。参照特徴を一度抽出し、合成スレッド上で常駐するモデルに渡します。MTP オフでは assistant ファイルは不要です。画像用 mmproj は常に開きます。
+Silero VAD は [v6.2](https://storage.googleapis.com/ailia-models/silero-vad/silero_vad_v6_2.onnx) を使います。日本語の参照音声には同梱の reference_audio_captured_by_ax.wav を使用します。参照特徴を一度抽出し、合成スレッド上で常駐するモデルに渡します。MTP オフでは assistant ファイルは不要です。mmproj は Voice Agent、VLM、ALM で開きます。
 
 QNN の標準構成は sm7635 です。ファイル名中の mt8391 を sm7635 に、拡張子を .qnn に変えた名前の **QNN 用に変換されたパッケージ** を配置します。Gemma は Kotlin 版の -v1.6.0.qnn 形式にも対応します。別の SoC を指定する場合は各 SDK とモデルの対応を確認してください。
 
@@ -65,6 +78,12 @@ Use **English / 日本語** in the upper right of the setup screen to change the
 
 ```sh
 python3 main.py
+python3 main.py --mode llm --headless --query 'こんにちは'
+python3 main.py --mode vlm --input photo.jpg --headless --query '何が写っていますか？'
+python3 main.py --mode alm --input audio.wav --headless --query 'この音声を要約してください'
+python3 main.py --mode tooluse --headless --query 'エアコンを20度にして'
+python3 main.py --mode speech2text --input assets/demo.wav --language auto --headless
+python3 main.py --mode voiceagent --start
 python3 main.py --backend neuron --neuron-soc mt8391 --whisper large-v3-turbo --start
 python3 main.py --backend qnn --qnn-soc sm7635 --switching
 python3 main.py --headless --query 'こんにちは。自己紹介をしてください。' --query '一足す一はいくつですか。'
@@ -72,6 +91,11 @@ python3 -m unittest discover -s tests
 # 実機で標準2問の認識文と応答を検証
 python3 -m tests.board
 ```
+
+- VLM は `--camera /dev/video2`、ALM は `--mic` で実入力に切り替えられます。どちらも未指定ならサンプルを使います。Speech2Text は `--input` 省略時にマイクを使います。画面の「録音終了」で ALM の録音を早く切り上げられます。
+- テキスト入力のヘッドレス実行では `--query` を繰り返すと同じ会話を続けられます。Voice Agent の `--query` は音声合成によるテスト入力です。
+
+### Voice Agent の操作
 
 - 設定画面で音声認識・テキスト生成・音声合成を個別に選択できます。CLI は --speech、--llm、--voice が --backend に優先します。--models と --assets で配置先を変更できます。
 - Whisper Medium / Large V3 / Large V3 Turbo、日本語または自動判定。Gemma 4 E2B は MTP オン、E4B はオフが初期値です。QNN の E4B ではメモリ消費を抑えるため応答の音声合成を無効にします。Graph Switching は QNN のみに適用します。

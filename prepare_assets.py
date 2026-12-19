@@ -35,7 +35,15 @@ def fetch(url, path):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--assets', default='assets', type=Path)
-    root = p.parse_args().assets
+    p.add_argument('--samples-only', action='store_true', help='Fetch only the VLM/ALM and Speech2Text examples')
+    args = p.parse_args()
+    root = args.assets
+    samples = ('https://raw.githubusercontent.com/ailia-ai/ailia-models-kotlin/'
+               'c38be5fcccb4bae8e42d6da4376976e20cf158c8/app/src/main/res/raw/')
+    for filename in ('person.jpg', 'demo.wav'):
+        fetch(samples + filename, root / filename)
+    if args.samples_only:
+        raise SystemExit(0)
     for folder, local, names in GROUPS:
         for name in names.split():
             fetch(BASE + folder + '/' + name, root / local / name)

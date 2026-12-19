@@ -1,7 +1,9 @@
 import io
+import queue
 import subprocess
 import threading
 import time
+import wave
 from contextlib import closing, ExitStack
 
 import numpy as np
@@ -11,6 +13,15 @@ from .audio import Recorder, Stream, Synth
 from .playback import Playback
 from .dialogue import Cancelled, Dialogue, Phrases
 from .sdk import Speech, Gemma
+from .modes import Chat, PROMPTS, media_path
+
+
+def jpeg(source):
+    image = ImageOps.exif_transpose(source).convert('RGB')
+    image.thumbnail((1024, 1024))
+    buf = io.BytesIO()
+    image.save(buf, 'JPEG', quality=85)
+    return buf.getvalue()
 
 
 class Session:
@@ -24,6 +35,7 @@ class Session:
         self.tail = None
         self.pending_mic = None
         self.lock = threading.Lock()
+        self.requests = queue.SimpleQueue()
         self.player = Playback(cfg.mute)
 
     def check(self):
@@ -32,7 +44,7 @@ class Session:
 
     def interrupt(self):
         self.cancel.set()
-        if self.cfg.query:
+        if self.cfg.query or self.cfg.mode != 'voiceagent':
             return
         # Start a fresh recorder while an uninterruptible synthesis finishes.
         # Only the model thread feeds the buffered frames to the Speech API.
@@ -60,11 +72,8 @@ class Session:
             'num-buffers=1', '!', 'videoconvert', '!', 'jpegenc', '!', 'fdsink', 'fd=1'
         ], timeout=10)
         self.check()
-        image = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert('RGB')
-        image.thumbnail((1024, 1024))
-        buf = io.BytesIO()
-        image.save(buf, 'JPEG', quality=85)
-        return buf.getvalue()
+        with Image.open(io.BytesIO(data)) as source:
+            return jpeg(source)
 
     def output(self, audio, check):
         with self.lock:
@@ -158,7 +167,97 @@ class Session:
                     if self.speaking:
                         self.ready_at = time.monotonic() + .4
 
+    def record_audio(self):
+        self.emit('state', '録音中')
+        self.send.clear()
+        samples = []
+        count = 0
+        with closing(Recorder(self.cfg.source, 0)) as recorder:
+            for _, x in recorder.frames(self.check):
+                self.meter(x)
+                samples.append(x)
+                count += len(x)
+                if count >= 16000 * 15 or self.send.is_set():
+                    break
+        out = io.BytesIO()
+        with wave.open(out, 'wb') as wav:
+            wav.setparams((1, 2, 16000, 0, 'NONE', ''))
+            wav.writeframes((np.clip(np.concatenate(samples), -1, 1) * 32767).astype('<i2').tobytes())
+        return out.getvalue()
+
+    def read_media(self):
+        cfg = self.cfg
+        if cfg.mode == 'vlm':
+            if cfg.camera:
+                image = self.photo()
+            else:
+                with Image.open(media_path(cfg)) as source:
+                    image = jpeg(source)
+            self.emit('photo', image)
+            return image
+        if cfg.mode == 'alm':
+            return self.record_audio() if cfg.mic else media_path(cfg).read_bytes()
+
+    def standalone(self):
+        cfg = self.cfg
+        self.emit('state', '準備中')
+        try:
+            if cfg.mode == 'speech2text':
+                with Speech() as self.speech:
+                    self.speech.open(cfg, self.partial)
+                    if cfg.input:
+                        self.emit('state', '音声認識中')
+                        with wave.open(str(cfg.input), 'rb') as wav:
+                            if wav.getsampwidth() != 2 or wav.getnchannels() not in (1, 2):
+                                raise ValueError('Use mono or stereo PCM16 WAV')
+                            rate = wav.getframerate()
+                            while data := wav.readframes(rate):
+                                self.check()
+                                x = np.frombuffer(data, '<i2').reshape(-1, wav.getnchannels())
+                                self.speech.push(x.mean(axis=1, dtype=np.float32) / 32768, rate)
+                        self.emit('transcript', self.speech.finish(self.check))
+                    else:
+                        while not self.closed.is_set():
+                            text = self.capture(None)
+                            if text:
+                                self.emit('transcript', text)
+            else:
+                media = self.read_media()
+                self.check()
+                self.emit('state', '準備中')
+                with Gemma() as model:
+                    model.open(cfg)
+                    self.check()
+                    chat = Chat(model, cfg.mode, self.emit, media)
+                    queries = iter(cfg.query or [PROMPTS[cfg.mode]])
+                    while not self.closed.is_set():
+                        if cfg.headless:
+                            text = next(queries, None)
+                            if text is None:
+                                break
+                        else:
+                            self.emit('state', '入力待ち')
+                            text = self.requests.get()
+                            if text is None or self.closed.is_set():
+                                break
+                        self.emit('question', text)
+                        self.emit('state', '考え中')
+                        try:
+                            chat.answer(text, self.check)
+                        except Cancelled:
+                            if self.closed.is_set():
+                                return
+                            self.cancel.clear()
+                            self.emit('state', '中止しました')
+                        self.emit('turn_done', True)
+            self.emit('state', 'テスト完了')
+        except Cancelled:
+            if not self.closed.is_set():
+                raise
+
     def run(self):
+        if self.cfg.mode != 'voiceagent':
+            return self.standalone()
         with ExitStack() as stack:
             stack.callback(self.player.close)
             self.emit('state', '準備中')

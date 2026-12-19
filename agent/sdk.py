@@ -105,7 +105,7 @@ class Speech(Handle):
     def open(self, cfg, partial):
         switching(self, cfg, 'speech')
         path = model_path(package(cfg, 'speech'))
-        typ = 3 if cfg.whisper == 'medium' else 5
+        typ = {'tiny': 0, 'base': 1, 'small': 2, 'medium': 3, 'large-v3': 5, 'large-v3-turbo': 5}[cfg.whisper]
         self.call('OpenModelFileA', path, path, typ)
         self.call('OpenVadFileA', model_path(Path(cfg.assets) / 'silero_vad_v6_2.onnx'), 0)
         self.call('SetSilentThreshold', C.c_float(.5), C.c_float(.25), C.c_float(1))
@@ -142,8 +142,10 @@ class Gemma(Handle):
         self.call('OpenModelFileA', model_path(package(cfg, 'llm', 'mtp')), 0)
         if cfg.mtp:
             self.call('OpenMtpModelFileA', model_path(package(cfg, 'llm', 'mtp-assistant')), 3)
-        self.call('OpenMultimodalProjectorFileA', model_path(package(cfg, 'llm', 'mmproj')))
-        self.call('SetSamplingParams', 40, C.c_float(.9), C.c_float(0), 1234)
+        if cfg.mode in ('voiceagent', 'vlm', 'alm'):
+            self.call('OpenMultimodalProjectorFileA', model_path(package(cfg, 'llm', 'mmproj')))
+        temperature = .4 if cfg.mode in ('llm', 'vlm', 'alm') else 0
+        self.call('SetSamplingParams', 40, C.c_float(.9), C.c_float(temperature), 1234)
         self.context = self.number('GetContextSize')
 
 

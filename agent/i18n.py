@@ -14,6 +14,28 @@ def system_language(env=None):
 
 
 EN = {
+    'デモ': 'Demo',
+    '入力': 'Input',
+    'マイク': 'Mic',
+    'サンプル': 'Sample',
+    'カメラ': 'Camera',
+    'ファイル': 'File',
+    'ファイルを選択': 'Choose file…',
+    'テキストで Gemma 4 と会話します。': 'Chat with Gemma 4 using text.',
+    'エアコンの設定温度を変更できます。': 'Ask Gemma 4 to adjust the simulated air conditioner.',
+    '画像を選ぶか、カメラで撮影して質問します。': 'Ask questions about an image or a camera snapshot.',
+    '音声について質問します。マイクは最大15秒間録音します。': 'Ask questions about a WAV file or record up to 15 seconds with the mic.',
+    'マイクまたは WAV ファイルの音声を文字にします。': 'Transcribe speech from a microphone or WAV file.',
+    '入力された音声の内容を説明してください': 'Describe the contents of this audio.',
+    'エアコンの温度を20度にしてください': 'Set the air conditioner to 20 degrees Celsius.',
+    '設定': 'Settings',
+    '送信': 'Send',
+    '録音中': 'Recording',
+    '録音終了': 'Finish recording',
+    '停止': 'Stop',
+    '入力待ち': 'Ready',
+    '中止しました': 'Cancelled',
+    '音声が検出されませんでした': 'No speech detected.',
     '話しかけると応答します。約1秒間の無音で自動送信します。':
         'Speak to begin. A one-second pause sends your message.',
     '音声認識モデル': 'Speech recognition model',
