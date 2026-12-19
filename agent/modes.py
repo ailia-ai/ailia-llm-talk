@@ -2,6 +2,7 @@
 import base64
 import json
 import math
+import time
 from pathlib import Path
 
 from .dialogue import arguments, preview, result
@@ -56,6 +57,7 @@ class Chat:
 
     def answer(self, text, check):
         # Commit only a completed exchange, including tool results in call order.
+        start = time.monotonic()
         turn = [self.user(text)]
         for _ in range(8):
             check()
@@ -66,6 +68,9 @@ class Chat:
                 if self.model.number('Generate'):
                     break
                 raw += self.model.string('GetDeltaText').decode(errors='replace')
+                if start is not None and raw:
+                    self.emit('ttft', time.monotonic() - start)
+                    start = None
                 self.emit('answer', preview(raw))
             check()
             response = json.loads(self.model.string('GetResponseJson'))

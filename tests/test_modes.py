@@ -75,8 +75,10 @@ class ModeWindow(unittest.TestCase):
         w = Window(parse([]))
         self.addCleanup(w.root.destroy)
         for mode in MODES:
-            w.widgets['mode'].current(list(MODES).index(mode))
-            w.sync()
+            w.cards[mode].invoke()
+            w.root.update()
+            self.assertFalse(w.widgets['gemma'].winfo_ismapped())
+            w.details.invoke()
             w.root.update()
             self.assertEqual(bool(w.widgets['voice'].winfo_ismapped()), mode == 'voiceagent')
             self.assertEqual(bool(w.widgets['whisper'].winfo_ismapped()), mode in ('voiceagent', 'speech2text'))
@@ -88,3 +90,28 @@ class ModeWindow(unittest.TestCase):
             w.root.update()
             w.end()
             self.assertIsNone(w.session)
+
+    def test_manual_recording_and_localized_examples(self):
+        from agent.ui import Window
+        w = Window(parse(['--mode', 'alm', '--mic']))
+        self.addCleanup(w.root.destroy)
+        w.set_language('en')
+        with patch.object(w, 'run_session'):
+            w.start()
+            w.worker.join()
+        panel = w.panel
+        panel.event('state', '入力準備')
+        self.assertEqual(panel.entry.get(), 'Describe the contents of this audio.')
+        self.assertEqual(panel.play['state'], 'disabled')
+        panel.capture.invoke()
+        self.assertEqual(w.session.requests.get_nowait(), ('replace', None))
+        panel.event('state', '録音中')
+        panel.event('levels', [.03] * 12)
+        panel.event('remaining', 6.5)
+        self.assertIn('6.5', panel.status['text'])
+        panel.event('source', 'マイク')
+        panel.event('reset', None)
+        panel.event('state', '入力待ち')
+        self.assertEqual(panel.capture['text'], 'Record again')
+        self.assertEqual(panel.play['state'], 'normal')
+        w.end()

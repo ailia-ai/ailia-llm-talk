@@ -14,6 +14,22 @@ def system_language(env=None):
 
 
 EN = {
+    '再録音': 'Record again', '再撮影': 'Retake',
+    '詳細設定': 'Advanced settings', '音声で会話': 'Talk by voice', 'テキストで会話': 'Chat by text',
+    '画像について質問': 'Ask about images', '音声について質問': 'Ask about audio',
+    'エアコンを操作': 'Control virtual AC', '音声を文字に': 'Transcribe speech',
+    '新しい会話': 'New chat', '録音開始': 'Record', '撮影': 'Capture', '再生': 'Play',
+    'ファイル変更': 'Open file', '再生中': 'Playing', '入力準備': 'Select input',
+    '一時停止': 'Pause', '一時停止中': 'Paused', '再開': 'Resume', '完了': 'Done',
+    'コピー': 'Copy', 'コピー済み': 'Copied', '保存': 'Save', 'クリア': 'Clear',
+    '質問例': 'Example', 'こんにちは！': 'Hello!', '俳句を作って': 'Write a haiku',
+    '虹の仕組みを教えて': 'Explain rainbows', 'この画像には何が写っていますか？': 'What is in this image?',
+    '主な色は？': 'Main colors?', '背景を説明して': 'Describe the background',
+    '何語ですか？': 'Which language?', '文字に起こして': 'Transcribe it',
+    '冷房を24度にして': 'Set AC to 24°C', '26度に変更して': 'Change it to 26°C',
+    'WAVを読み込めません': 'Cannot read WAV file', '入力を確認してください': 'Check your input',
+    '16ビットPCMのモノラルまたはステレオWAVを選択してください': 'Choose a mono or stereo PCM16 WAV file.',
+
     'デモ': 'Demo',
     '入力': 'Input',
     'マイク': 'Mic',
@@ -22,7 +38,7 @@ EN = {
     'ファイル': 'File',
     'ファイルを選択': 'Choose file…',
     'テキストで Gemma 4 と会話します。': 'Chat with Gemma 4 using text.',
-    'エアコンの設定温度を変更できます。': 'Ask Gemma 4 to adjust the simulated air conditioner.',
+    'デモ用エアコンの設定温度を変更できます。': 'Ask Gemma 4 to adjust the simulated air conditioner.',
     '画像を選ぶか、カメラで撮影して質問します。': 'Ask questions about an image or a camera snapshot.',
     '音声について質問します。マイクは最大15秒間録音します。': 'Ask questions about a WAV file or record up to 15 seconds with the mic.',
     'マイクまたは WAV ファイルの音声を文字にします。': 'Transcribe speech from a microphone or WAV file.',

@@ -1,4 +1,5 @@
 import io
+from pathlib import Path
 import queue
 import subprocess
 import threading
@@ -31,6 +32,8 @@ class Session:
         self.closed = threading.Event()
         self.cancel = threading.Event()
         self.send = threading.Event()
+        self.paused = threading.Event()
+        self.new_chat = threading.Event()
         self.ready_at = 0
         self.tail = None
         self.pending_mic = None
@@ -168,8 +171,8 @@ class Session:
                         self.ready_at = time.monotonic() + .4
 
     def record_audio(self):
-        self.emit('state', '録音中')
         self.send.clear()
+        self.emit('state', '録音中')
         samples = []
         count = 0
         with closing(Recorder(self.cfg.source, 0)) as recorder:
@@ -177,6 +180,7 @@ class Session:
                 self.meter(x)
                 samples.append(x)
                 count += len(x)
+                self.emit("remaining", 15 - count / 16000)
                 if count >= 16000 * 15 or self.send.is_set():
                     break
         out = io.BytesIO()
@@ -185,49 +189,97 @@ class Session:
             wav.writeframes((np.clip(np.concatenate(samples), -1, 1) * 32767).astype('<i2').tobytes())
         return out.getvalue()
 
-    def read_media(self):
+    def read_media(self, path=None):
         cfg = self.cfg
         if cfg.mode == 'vlm':
-            if cfg.camera:
+            if not path and cfg.camera:
                 image = self.photo()
             else:
-                with Image.open(media_path(cfg)) as source:
+                with Image.open(path or media_path(cfg)) as source:
                     image = jpeg(source)
             self.emit('photo', image)
             return image
         if cfg.mode == 'alm':
-            return self.record_audio() if cfg.mic else media_path(cfg).read_bytes()
+            if not path and cfg.mic:
+                data = self.record_audio()
+            else:
+                data = Path(path or media_path(cfg)).read_bytes()
+            with wave.open(io.BytesIO(data), 'rb') as wav:
+                if wav.getsampwidth() != 2 or wav.getnchannels() not in (1, 2) or not wav.getnframes():
+                    raise ValueError('16ビットPCMのモノラルまたはステレオWAVを選択してください')
+            return data
+
+    def listen(self, data):
+        with wave.open(io.BytesIO(data), 'rb') as wav:
+            rate = wav.getframerate()
+            with closing(Playback(self.cfg.mute)) as player:
+                while chunk := wav.readframes(rate):
+                    pcm = np.frombuffer(chunk, '<i2').reshape(-1, wav.getnchannels())
+                    player.play((pcm.mean(axis=1, dtype=np.float32) / 32768, rate), self.check, self.meter)
+                player.drain()
+
+    def transcribe_file(self, path):
+        self.emit('state', '音声認識中')
+        with wave.open(str(path), 'rb') as wav:
+            if wav.getsampwidth() != 2 or wav.getnchannels() not in (1, 2):
+                raise ValueError('16ビットPCMのモノラルまたはステレオWAVを選択してください')
+            rate = wav.getframerate()
+            self.speech.call('ResetTranscribeState')
+            while data := wav.readframes(rate):
+                self.check()
+                x = np.frombuffer(data, '<i2').reshape(-1, wav.getnchannels())
+                self.speech.push(x.mean(axis=1, dtype=np.float32) / 32768, rate)
+            self.emit('transcript', self.speech.finish(self.check))
 
     def standalone(self):
         cfg = self.cfg
         self.emit('state', '準備中')
         try:
             if cfg.mode == 'speech2text':
+                self.emit('progress', 'Whisper ' + cfg.whisper)
                 with Speech() as self.speech:
                     self.speech.open(cfg, self.partial)
+                    self.emit('progress', '')
                     if cfg.input:
-                        self.emit('state', '音声認識中')
-                        with wave.open(str(cfg.input), 'rb') as wav:
-                            if wav.getsampwidth() != 2 or wav.getnchannels() not in (1, 2):
-                                raise ValueError('Use mono or stereo PCM16 WAV')
-                            rate = wav.getframerate()
-                            while data := wav.readframes(rate):
-                                self.check()
-                                x = np.frombuffer(data, '<i2').reshape(-1, wav.getnchannels())
-                                self.speech.push(x.mean(axis=1, dtype=np.float32) / 32768, rate)
-                        self.emit('transcript', self.speech.finish(self.check))
+                        path = cfg.input
+                        while path and not self.closed.is_set():
+                            try:
+                                self.transcribe_file(path)
+                            except (OSError, wave.Error, EOFError, ValueError) as exc:
+                                if cfg.headless:
+                                    raise
+                                self.emit('warning', str(exc) or 'WAVを読み込めません')
+                            if cfg.headless:
+                                break
+                            self.emit('state', 'テスト完了')
+                            path = self.requests.get()
+                            if path:
+                                self.emit('source', Path(path).name)
                     else:
                         while not self.closed.is_set():
+                            if self.paused.is_set():
+                                self.emit('state', '一時停止中')
+                                if self.requests.get() is None:
+                                    return
+                                self.paused.clear()
                             text = self.capture(None)
                             if text:
                                 self.emit('transcript', text)
             else:
-                media = self.read_media()
+                manual = not cfg.headless and (cfg.mic or (cfg.mode == 'vlm' and cfg.camera))
+                try:
+                    media = None if manual else self.read_media()
+                except (OSError, EOFError, wave.Error, ValueError) as exc:
+                    if cfg.headless:
+                        raise
+                    manual, media = True, None
+                    self.emit('warning', str(exc) or '入力を確認してください')
                 self.check()
-                self.emit('state', '準備中')
+                self.emit('progress', 'Gemma 4 ' + cfg.gemma.upper())
                 with Gemma() as model:
                     model.open(cfg)
                     self.check()
+                    self.emit('progress', '')
                     chat = Chat(model, cfg.mode, self.emit, media)
                     queries = iter(cfg.query or [PROMPTS[cfg.mode]])
                     while not self.closed.is_set():
@@ -236,10 +288,30 @@ class Session:
                             if text is None:
                                 break
                         else:
-                            self.emit('state', '入力待ち')
+                            self.emit('state', '入力待ち' if not manual or media else '入力準備')
                             text = self.requests.get()
                             if text is None or self.closed.is_set():
                                 break
+                        if isinstance(text, tuple):
+                            action, path = text
+                            try:
+                                if action == 'play':
+                                    self.emit('state', '再生中')
+                                    self.listen(media)
+                                    self.cancel.clear()
+                                    continue
+                                if action == 'replace':
+                                    self.emit('state', '準備中')
+                                    media = self.read_media(path)
+                                    self.emit('source', Path(path).name if path else cfg.camera or 'マイク')
+                                chat = Chat(model, cfg.mode, self.emit, media)
+                                self.emit('reset', None)
+                            except Cancelled:
+                                self.cancel.clear()
+                            except (OSError, EOFError, wave.Error, ValueError, RuntimeError,
+                                    subprocess.SubprocessError) as exc:
+                                self.emit('warning', str(exc) or '入力を確認してください')
+                            continue
                         self.emit('question', text)
                         self.emit('state', '考え中')
                         try:
@@ -249,6 +321,7 @@ class Session:
                                 return
                             self.cancel.clear()
                             self.emit('state', '中止しました')
+                        self.cancel.clear()
                         self.emit('turn_done', True)
             self.emit('state', 'テスト完了')
         except Cancelled:
@@ -282,6 +355,10 @@ class Session:
                     self.emit('state', 'テスト完了')
                     return
                 try:
+                    if self.new_chat.is_set():
+                        self.chat = Dialogue(model, self.emit, self.photo)
+                        self.new_chat.clear()
+                        self.emit('reset', None)
                     text = self.capture(query)
                     self.check()
                     if text:
