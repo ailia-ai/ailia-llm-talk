@@ -37,11 +37,11 @@ Genio 520 の標準構成です。変換済みの各モデルを models に配�
 
 ```text
 models/
-  whisper-medium-mt8371-int16.neuron
-  gemma4-e2b-mt8371-int16-mtp.neuron
-  gemma4-e2b-mt8371-int16-mtp-assistant.neuron
-  gemma4-e2b-mt8371-int16-mmproj.neuron
-  gpt_sovits_v2_pro_mt8371_int16.neuron
+  whisper-medium-mt8391-int16.neuron
+  gemma4-e2b-mt8391-int16-mtp.neuron
+  gemma4-e2b-mt8391-int16-mtp-assistant.neuron
+  gemma4-e2b-mt8391-int16-mmproj.neuron
+  gpt_sovits_v2_pro_mt8391_int16.neuron
 assets/
   silero_vad_v6_2.onnx
   user.dict
@@ -55,7 +55,7 @@ assets/
 
 Silero VAD は [v6.2](https://storage.googleapis.com/ailia-models/silero-vad/silero_vad_v6_2.onnx) を使います。日本語の参照音声には同梱の reference_audio_captured_by_ax.wav を使用します。参照特徴を一度抽出し、合成スレッド上で常駐するモデルに渡します。MTP オフでは assistant ファイルは不要です。画像用 mmproj は常に開きます。
 
-QNN の標準構成は sm7635 です。ファイル名中の mt8371 を sm7635 に、拡張子を .qnn に変えた名前の **QNN 用に変換されたパッケージ** を配置します。Gemma は Kotlin 版の -v1.6.0.qnn 形式にも対応します。別の SoC を指定する場合は各 SDK とモデルの対応を確認してください。
+QNN の標準構成は sm7635 です。ファイル名中の mt8391 を sm7635 に、拡張子を .qnn に変えた名前の **QNN 用に変換されたパッケージ** を配置します。Gemma は Kotlin 版の -v1.6.0.qnn 形式にも対応します。別の SoC を指定する場合は各 SDK とモデルの対応を確認してください。
 
 ## 使い方
 
@@ -65,7 +65,7 @@ Use **English / 日本語** in the upper right of the setup screen to change the
 
 ```sh
 python3 main.py
-python3 main.py --backend neuron --neuron-soc mt8371 --whisper large-v3-turbo --start
+python3 main.py --backend neuron --neuron-soc mt8391 --whisper large-v3-turbo --start
 python3 main.py --backend qnn --qnn-soc sm7635 --switching
 python3 main.py --headless --query 'こんにちは。自己紹介をしてください。' --query '一足す一はいくつですか。'
 python3 -m unittest discover -s tests

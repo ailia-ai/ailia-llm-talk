@@ -10,7 +10,7 @@ def parse(argv=None):
     parser.add_argument('--backend', choices=['neuron', 'qnn'], default='neuron')
     for name in ['speech', 'llm', 'voice']:
         parser.add_argument('--' + name, choices=['neuron', 'qnn'])
-    parser.add_argument('--neuron-soc', default='mt8371')
+    parser.add_argument('--neuron-soc', default='mt8391')
     parser.add_argument('--qnn-soc', default='sm7635')
     parser.add_argument('--whisper', choices=['medium', 'large-v3', 'large-v3-turbo'], default='medium')
     parser.add_argument('--gemma', choices=['e2b', 'e4b'], default='e2b')

@@ -35,7 +35,7 @@ class FakeGemma:
 
 class Tests(unittest.TestCase):
     def test_names(self):
-        for backend, soc in [('qnn', 'sm7635'), ('neuron', 'mt8371')]:
+        for backend, soc in [('qnn', 'sm7635'), ('neuron', 'mt8391')]:
             cfg = parse(['--backend', backend])
             self.assertTrue(cfg.mtp)
             self.assertEqual(package(cfg, 'speech').name, f'whisper-medium-{soc}-int16.{backend}')
