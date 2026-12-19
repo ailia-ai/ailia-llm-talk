@@ -1,157 +1,61 @@
-﻿import cv2
-import numpy as np
-import threading
-import time
-
-from mic import Microphone
-from PIL import ImageFont, ImageDraw, Image
-from chat import Chat
-from vad import Vad
-from s2t import S2T
-
-FULL_SCREEN = False
-VAD_ENABLE = True
-
-def split_text(text, font_size, width):
-	text_in_one_line = width // font_size * 2
-	text_list = [text[i: i + text_in_one_line] for i in range(0, len(text), text_in_one_line)]
-	return text_list
-
-def add_text_to_image(draw, font, text, x, y):
-	draw.text((x, y), text, (255, 255, 255), font=font)
-
-def text_multiline(draw, font, text, x, y, width):
-	text = text.replace("\n", "")
-	font_size = 16
-	texts = split_text(text, font_size, width)
-	for texts in texts:
-		add_text_to_image(draw, font, texts, x, y)
-		y += (font_size * 1.5)
-
-def ui_process(chat, mic, s2t):
-	w = 640
-	h = 480
-
-	img = np.zeros((h, w, 3), dtype = np.uint8)
-	
-	if FULL_SCREEN:
-		cv2.namedWindow("ailia LLM Talk", cv2.WND_PROP_FULLSCREEN)
-		cv2.setWindowProperty("ailia LLM Talk", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
-
-	frame_shown = False
-	frame_cnt = 0
-
-	size = 16
-	font = ImageFont.truetype('./font/NotoSansCJKjp-Bold.otf', size)
-
-	while (True):
-		ret = True
-		if (cv2.waitKey(1) & 0xFF == ord('q')) or not ret:
-			break
-		if frame_shown and cv2.getWindowProperty('ailia LLM Talk', cv2.WND_PROP_VISIBLE) == 0:
-			break
-
-		x = 0
-		y = 240
-		img[:] = 0
-
-		transcript = chat.get_transcript()
-		answer = chat.get_display_answer()
-
-		if s2t.is_transcripting():
-			transcript = "Transcripting..."
-
-		if chat.is_waiting():
-			vol = mic.get_volume()
-			if VAD_ENABLE :
-				conf = vad.get_conf()
-			else:
-				conf = vol
-		else:
-			vol = 0
-			conf = 0
-		
-		img_pil = Image.fromarray(img)
-		draw = ImageDraw.Draw(img_pil)
-		#draw.text((0, 1080 - 32), 'frame ' + str(frame_cnt)+ " vol " + str(vol) + " conf " + str(conf), fill=(255, 255, 255), font=font)
-
-		margin = 32
-		if chat.is_waiting():
-			img = text_multiline(draw, font, "Waiting your voice.", margin, h // 2 + margin, w - margin * 2)
-		img = text_multiline(draw, font, transcript, margin, h // 2 + margin + margin, w - margin * 2)
-		img = text_multiline(draw, font, answer, margin, margin, w - margin * 2)
-
-		img = np.array(img_pil)
-
-		r = int(conf * 100)
-		oy = 200
-		cv2.rectangle(img, (w//2 - r, y + oy + - r), (w//2 + r, y + oy + r), (255, 255, 255), thickness=-1)
-		
-		frame_cnt = frame_cnt + 1
-
-		cv2.imshow("ailia LLM Talk", img)
-		frame_shown = True
-		time.sleep(0.01)
-
-	cv2.destroyAllWindows()
-
-chat_thread_terminate = False
-
-def chat_process(chat):
-	while (not chat_thread_terminate):
-		ret = chat.process()
-		if not ret:
-			break
-		time.sleep(0.01)
-
-mic_thread_terminate = False
-
-def mic_process(mic, vad, s2t, chat):
-	while (not mic_thread_terminate):
-		pcm = mic.step()
-		sample_rate = 44100
-		if not chat.is_waiting():
-			continue
-		if VAD_ENABLE:
-			vad.process(pcm, sample_rate)
-			data = vad.split()
-			sample_rate = 16000
-		else:
-			data = pcm
-		if data is not None:
-			transcript = s2t.process(data, sample_rate, VAD_ENABLE)
-			if transcript != "":
-				chat.set_transcript(transcript)
-		time.sleep(0.01)
+"""Offline Voice Agent. Use --legacy for the original desktop application."""
+import argparse
+import sys
 
 
-if __name__ == "__main__":
-	import os
-	os.makedirs("models", exist_ok=True)
+def parse(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--models', default='models')
+    parser.add_argument('--assets', default='assets')
+    parser.add_argument('--backend', choices=['neuron', 'qnn'], default='neuron')
+    for name in ['speech', 'llm', 'voice']:
+        parser.add_argument('--' + name, choices=['neuron', 'qnn'])
+    parser.add_argument('--neuron-soc', default='mt8391')
+    parser.add_argument('--qnn-soc', default='sm7635')
+    parser.add_argument('--whisper', choices=['medium', 'large-v3', 'large-v3-turbo'], default='medium')
+    parser.add_argument('--gemma', choices=['e2b', 'e4b'], default='e2b')
+    parser.add_argument('--language', choices=['ja', 'auto'], default='ja')
+    parser.add_argument('--mtp', action=argparse.BooleanOptionalAction)
+    parser.add_argument('--switching', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--speak', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--query', action='append', help='Synthesize test input (repeatable)')
+    parser.add_argument('--source', help='PulseAudio source name')
+    parser.add_argument('--camera', help='Allow take_photo with this /dev/video device')
+    parser.add_argument('--mute', action='store_true', help='Skip audio output, still synthesize')
+    parser.add_argument('--headless', action='store_true')
+    parser.add_argument('--start', action='store_true', help='Skip setup screen')
+    parser.add_argument('--legacy', action='store_true')
+    cfg = parser.parse_args(argv)
+    for name in ['speech', 'llm', 'voice']:
+        if not getattr(cfg, name):
+            setattr(cfg, name, cfg.backend)
+    if cfg.query and any(not s.strip() for s in cfg.query):
+        parser.error('--query requires non-empty text')
+    if cfg.mtp is None:
+        cfg.mtp = cfg.gemma == 'e2b'
+    if cfg.llm != 'neuron' and cfg.gemma == 'e4b':
+        cfg.speak = False
+    return cfg
 
-	chat = Chat()
-	chat.open()
-	
-	mic = Microphone()
-	mic.start()
 
-	vad = Vad()
-	vad.start()
+if __name__ == '__main__':
+    if '--legacy' in sys.argv or (sys.platform != 'linux' and len(sys.argv) == 1):
+        import runpy
+        runpy.run_module('legacy', run_name='__main__')
+    else:
+        cfg = parse()
+        if cfg.headless:
+            from agent.session import Session
 
-	s2t = S2T()
+            def log(key, value):
+                if key not in ('levels', 'photo', 'ready') and value:
+                    print(key, value, flush=True)
 
-	thread1 = threading.Thread(target=chat_process, args=(chat, ))
-	thread2 = threading.Thread(target=mic_process, args=(mic, vad, s2t, chat))
-
-	thread1.start()
-	thread2.start()
-
-	ui_process(chat, mic, s2t)
-	
-	chat_thread_terminate = True
-	mic_thread_terminate = True
-	
-	thread1.join()
-	thread2.join()
-
-	mic.close()
+            session = Session(cfg, log)
+            try:
+                session.run()
+            except KeyboardInterrupt:
+                session.closed.set()
+        else:
+            from agent.ui import Window
+            Window(cfg).run()

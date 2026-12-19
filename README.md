@@ -1,39 +1,91 @@
-﻿# ailia LLM Talk
+# ailia LLM Talk
 
-## about
+Linux ARM64 向けのオフライン音声対話アプリです。[ailia-models-kotlin の Voice Agent](https://github.com/ailia-ai/ailia-models-kotlin/tree/c38be5f) に合わせて、Whisper、Gemma 4、GPT-SoVITS V2 Pro を同時に開きます。各モデルで Neuron または QNN を選択します。
 
-ailia LLM Talk is a sample application for conversing with AI entirely offline.
-It uses ailia AI Speech for voice recognition, ailia AI Voice for voice synthesis, and ailia LLM for text generation.
-Once the model is downloaded, it operates completely offline.
+![Genio 520 での発話画面](docs/voice-agent.png)
 
-## demo
+## 実行環境
 
-By having conversations with AI, it serves as a demonstration of studying English.
+- Python 3.11 以降、Tk、NumPy、Pillow、PulseAudio 互換サーバー（PipeWire も可）
+- ailia Speech 1.7.0、ailia LLM 1.6.0、ailia Voice 1.7.0 の Linux ARM64 用ライブラリ、対応する依存ライブラリとヘッダー、有効なライセンス
+- 対象デバイス用の Neuron Adapter または QNN ランタイム、本体と ABI が一致する各 SDK のプラグイン。Genio 520 では AR1/AR32 を保持する修正版 Speech と DMA 対応 Voice を使います。
+- Debian 13 の例
 
-![demo](demo.png)
-
-## supported environments
-
-- windows 10 or macOS 13.3 abd later
-- Pythno 3.11 and later
-
-## setup
-
-### Windows
-
-```
-pip3 install -r requirements.txt
+```sh
+sudo apt install g++ python3-tk python3-numpy python3-pil libpulse0 pulseaudio-utils fonts-noto-cjk
+# カメラを使う場合
+sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-base
 ```
 
-### macOS
+## セットアップ
 
-```
-brew install portaudio
-pip3 install -r requirements.txt
+リポジトリ直下で実行します。SDK_INCLUDE に ailia.h、ailia_call.h、ailia_audio.h、ailia_tokenizer.h、ailia_speech.h、ailia_speech_util.h、ailia_voice.h、ailia_voice_util.h を配置します。SDK 本体は再配布していません。
+
+```sh
+export SDK_INCLUDE="$PWD/sdk/include"
+export LD_LIBRARY_PATH="$PWD/sdk/speech:$PWD/sdk/voice:$PWD/sdk/llm"
+# 必要なら AILIA_SPEECH_NEURON_PLUGIN_PATH と AILIA_VOICE_NEURON_PLUGIN_PATH に修正版 .so の絶対パスを指定
+./build.sh
+python3 prepare_assets.py
 ```
 
-## run
+SDK のコールバック構造体を生成する小さな共有ライブラリをビルドします。実行時も LD_LIBRARY_PATH とプラグイン設定が必要です。ライセンスは Linux の標準配置先 ~/.shalo/AILIA.lic を使用します。
 
+### モデルの配置例
+
+Genio 520 の標準構成です。変換済みの各モデルを models に配置します。prepare_assets.py は辞書と補助モデルだけを assets に取得します。起動時のネットワークアクセスはありません。
+
+```text
+models/
+  whisper-medium-mt8391-int16.neuron
+  gemma4-e2b-mt8391-int16-mtp.neuron
+  gemma4-e2b-mt8391-int16-mtp-assistant.neuron
+  gemma4-e2b-mt8391-int16-mmproj.neuron
+  gpt_sovits_v2_pro_mt8391_int16.neuron
+assets/
+  silero_vad_v6_2.onnx
+  user.dict
+  g2p_en/                       # 英語の読み上げ用辞書と G2P モデル
+  dict/                         # Open JTalk UTF-8 辞書の展開先
+  host/
+    t2s_encoder.onnx
+    cnhubert.onnx
+    sv.onnx
 ```
+
+Silero VAD は [v6.2](https://storage.googleapis.com/ailia-models/silero-vad/silero_vad_v6_2.onnx) を使います。日本語の参照音声には同梱の reference_audio_captured_by_ax.wav を使用します。参照特徴を一度抽出し、合成スレッド上で常駐するモデルに渡します。MTP オフでは assistant ファイルは不要です。画像用 mmproj は常に開きます。
+
+QNN の標準構成は sm7635 です。ファイル名中の mt8391 を sm7635 に、拡張子を .qnn に変えた名前の **QNN 用に変換されたパッケージ** を配置します。Gemma は Kotlin 版の -v1.6.0.qnn 形式にも対応します。別の SoC を指定する場合は各 SDK とモデルの対応を確認してください。
+
+## 使い方
+
+設定画面右上の **English / 日本語** で表示言語を切り替えられます。起動時は OS の言語設定（LC_ALL、LC_MESSAGES、LANGUAGE、LANG の順）が日本語の場合のみ日本語、それ以外は英語で表示します。設定画面に戻っても選択は維持され、アプリを再起動すると OS の設定に戻ります。表示言語を変更しても、認識言語・テスト文・対話プロンプトは変わりません。
+
+Use **English / 日本語** in the upper right of the setup screen to change the interface language. The app starts in Japanese only for a Japanese system locale. Speech recognition and the Japanese conversation prompt are independent of this setting.
+
+```sh
 python3 main.py
+python3 main.py --backend neuron --neuron-soc mt8391 --whisper large-v3-turbo --start
+python3 main.py --backend qnn --qnn-soc sm7635 --switching
+python3 main.py --headless --query 'こんにちは。自己紹介をしてください。' --query '一足す一はいくつですか。'
+python3 -m unittest discover -s tests
+# 実機で標準2問の認識文と応答を検証
+python3 -m tests.board
+```
+
+- 設定画面で音声認識・テキスト生成・音声合成を個別に選択できます。CLI は --speech、--llm、--voice が --backend に優先します。--models と --assets で配置先を変更できます。
+- Whisper Medium / Large V3 / Large V3 Turbo、日本語または自動判定。Gemma 4 E2B は MTP オン、E4B はオフが初期値です。QNN の E4B ではメモリ消費を抑えるため応答の音声合成を無効にします。Graph Switching は QNN のみに適用します。
+- マイク入力は Silero VAD の閾値 0.5、発話 0.25 秒、終端無音 1 秒で自動送信します。再生後 400 ms は除外します。中央のボタンで手動送信または中断、右下の × または Esc で終了、F11 で全画面です。マイクを指定する場合は pactl list short sources で名前を調べて --source に渡します。
+- テストでは質問を1行ずつ合成して再生し、その PCM を VAD と Whisper に渡します。テスト質問の合成時だけ GPT-SoVITS の top_k を 1 にし、応答の合成には SDK の既定値を使います。質問文字列を直接 Gemma に渡す経路はありません。--mute は実機への再生を省きます。テストを中止するとマイクを勝手に開かずテスト完了状態になります。
+- 温度設定はアプリ内のシミュレーションです。写真撮影はカメラを選択した場合だけ有効です。--camera /dev/video2 のように V4L2 のデバイスを指定できます。写真はメモリ上で縮小し、元の会話ターンとともに破棄します。
+- 直近4ターンを保持します。生成中に speak の文字列を取り出し、句読点で区切って合成専用スレッドへ送ります。PulseAudio の再生ストリームは初回出力時に開き、同じサンプルレートなら句やターンをまたいで再利用します。応答の末尾で再生完了を待ち、中断時は残りを破棄します。再生専用スレッドは最初のクリップから再生し、待ち行列は最大2クリップです。音声合成のネイティブ呼び出し中に中断した場合、その呼び出しが終了してから次の認識に入ります。
+- Genio 520 で Neuron を検証しました。QNN の実機、物理マイク・カメラは未検証です。別の AI モデルを CPU で代用する処理はありません。
+
+## 従来の英会話デモ
+
+Windows / macOS 版は従来どおり requirements.txt を使います。macOS は先に brew install portaudio を実行してください。
+
+```sh
+pip3 install -r requirements.txt
+python3 main.py --legacy
 ```
