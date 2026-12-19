@@ -7,7 +7,8 @@ from contextlib import closing, ExitStack
 import numpy as np
 from PIL import Image, ImageOps
 
-from .audio import Recorder, Stream, Synth, play
+from .audio import Recorder, Stream, Synth
+from .playback import Playback
 from .dialogue import Cancelled, Dialogue, Phrases
 from .sdk import Speech, Gemma
 
@@ -23,6 +24,7 @@ class Session:
         self.tail = None
         self.pending_mic = None
         self.lock = threading.Lock()
+        self.player = Playback(cfg.mute)
 
     def check(self):
         if self.closed.is_set() or self.cancel.is_set():
@@ -70,11 +72,10 @@ class Session:
                 self.emit('state', '発話中')
                 self.speaking = True
         try:
-            play(audio, check, self.meter, self.cfg.mute)
+            self.player.play(audio, check, self.meter)
         finally:
             x, rate = audio
             self.tail = (x[-int(.4 * rate):].copy(), rate)
-            self.ready_at = time.monotonic() + .4
 
     def meter(self, x):
         if x.size >= 12:
@@ -102,7 +103,8 @@ class Session:
                         raise RuntimeError('無音区間でVADが作動しました')
                 time.sleep(.1)
             self.emit('state', 'テスト音声を再生中')
-            play((x, rate), self.check, self.meter, self.cfg.mute)
+            self.player.play((x, rate), self.check, self.meter)
+            self.player.drain()
             padded = np.pad(x, (0, 2 * rate))
             for pos in range(0, len(padded), step):
                 self.check()
@@ -148,10 +150,17 @@ class Session:
                     self.emit('state', '音声合成中')
         finally:
             if stream:
-                stream.finish(failed)
+                try:
+                    stream.finish(failed)
+                    if not failed and self.speaking:
+                        self.player.drain()
+                finally:
+                    if self.speaking:
+                        self.ready_at = time.monotonic() + .4
 
     def run(self):
         with ExitStack() as stack:
+            stack.callback(self.player.close)
             self.emit('state', '準備中')
             if self.cfg.speak or self.cfg.query:
                 self.emit('progress', 'GPT-SoVITS V2 Pro')
@@ -181,6 +190,7 @@ class Session:
                     elif query:
                         raise RuntimeError('テスト音声を認識できませんでした')
                 except Exception as exc:
+                    self.player.close()
                     if not (isinstance(exc, Cancelled) or self.closed.is_set() or self.cancel.is_set()):
                         raise
                     if query:

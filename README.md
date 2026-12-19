@@ -12,7 +12,7 @@ Linux ARM64 向けのオフライン音声対話アプリです。[ailia-models-
 - Debian 13 の例
 
 ```sh
-sudo apt install g++ python3-tk python3-numpy python3-pil pulseaudio-utils fonts-noto-cjk
+sudo apt install g++ python3-tk python3-numpy python3-pil libpulse0 pulseaudio-utils fonts-noto-cjk
 # カメラを使う場合
 sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-base
 ```
@@ -78,7 +78,7 @@ python3 -m tests.board
 - マイク入力は Silero VAD の閾値 0.5、発話 0.25 秒、終端無音 1 秒で自動送信します。再生後 400 ms は除外します。中央のボタンで手動送信または中断、右下の × または Esc で終了、F11 で全画面です。マイクを指定する場合は pactl list short sources で名前を調べて --source に渡します。
 - テストでは質問を1行ずつ合成して再生し、その PCM を VAD と Whisper に渡します。テスト質問の合成時だけ GPT-SoVITS の top_k を 1 にし、応答の合成には SDK の既定値を使います。質問文字列を直接 Gemma に渡す経路はありません。--mute は実機への再生を省きます。テストを中止するとマイクを勝手に開かずテスト完了状態になります。
 - 温度設定はアプリ内のシミュレーションです。写真撮影はカメラを選択した場合だけ有効です。--camera /dev/video2 のように V4L2 のデバイスを指定できます。写真はメモリ上で縮小し、元の会話ターンとともに破棄します。
-- 直近4ターンを保持します。生成中に speak の文字列を取り出し、句読点で区切って合成専用スレッドへ送ります。再生専用スレッドは最初のクリップから再生し、待ち行列は最大2クリップです。音声合成のネイティブ呼び出し中に中断した場合、その呼び出しが終了してから次の認識に入ります。
+- 直近4ターンを保持します。生成中に speak の文字列を取り出し、句読点で区切って合成専用スレッドへ送ります。PulseAudio の再生ストリームは初回出力時に開き、同じサンプルレートなら句やターンをまたいで再利用します。応答の末尾で再生完了を待ち、中断時は残りを破棄します。再生専用スレッドは最初のクリップから再生し、待ち行列は最大2クリップです。音声合成のネイティブ呼び出し中に中断した場合、その呼び出しが終了してから次の認識に入ります。
 - Genio 520 で Neuron を検証しました。QNN の実機、物理マイク・カメラは未検証です。別の AI モデルを CPU で代用する処理はありません。
 
 ## 従来の英会話デモ

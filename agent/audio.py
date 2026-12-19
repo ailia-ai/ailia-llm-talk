@@ -1,5 +1,4 @@
 """PulseAudio/PipeWire PCM and interruptible streamed synthesis."""
-import os
 import queue
 import select
 import subprocess
@@ -85,34 +84,6 @@ class Recorder:
         self.thread.join()
 
 
-def play(audio, check, meter, muted):
-    samples, rate = audio
-    if muted:
-        return
-    cmd = ['pacat', '--playback', '--raw', '--format=float32le', '--channels=1',
-           f'--rate={rate}', '--latency-msec=50']
-    with subprocess.Popen(cmd, stdin=subprocess.PIPE, bufsize=0) as proc:
-        try:
-            start = time.monotonic()
-            written = 0
-            data = memoryview(np.asarray(samples, '<f4')).cast('B')
-            while proc.poll() is None:
-                check()
-                elapsed = time.monotonic() - start
-                pos = max(0, int((elapsed - .05) * rate))
-                meter(samples[pos:pos + rate // 40])
-                if written == len(data) or written > (elapsed + .08) * rate * 4:
-                    time.sleep(.015)
-                elif select.select([], [proc.stdin], [], .03)[1]:
-                    written += os.write(proc.stdin.fileno(), data[written:written + 2048])
-                    if written == len(data):
-                        proc.stdin.close()
-            if proc.returncode or written < len(data):
-                raise RuntimeError('音声を再生できません')
-        finally:
-            stop(proc)
-
-
 class Synth:
     """The native model stays on the same worker from construction to release."""
     def __init__(self, cfg):
@@ -148,6 +119,7 @@ class Stream:
         self.phrases = queue.Queue()
         self.pcm = queue.Queue(2)
         self.abort = threading.Event()
+        self.playback_done = threading.Event()
         self.error = None
         self.player = threading.Thread(target=self.guard, args=(self.listen,), name='Playback')
         self.player.start()
@@ -193,15 +165,26 @@ class Stream:
                 return
 
     def listen(self):
-        while (clip := self.get(self.pcm)) is not None:
-            self.check()
-            self.playback(clip, self.check)
+        try:
+            while (clip := self.get(self.pcm)) is not None:
+                self.check()
+                self.playback(clip, self.check)
+        finally:
+            self.playback_done.set()
 
     def finish(self, failed):
         if failed:
             self.abort.set()
         self.phrases.put(None)
-        self.future.result()
-        self.player.join()
+        try:
+            self.future.result()
+            self.playback_done.wait()
+        finally:
+            # Ctrl+C can interrupt a join while the worker is inside pa_simple_write.
+            # Never let session cleanup free its stream until the writer has left.
+            if not self.playback_done.is_set():
+                self.abort.set()
+                self.playback_done.wait()
+            self.player.join()
         if not failed:
             self.check()
