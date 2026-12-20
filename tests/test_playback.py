@@ -19,7 +19,7 @@ class PlaybackTest(unittest.TestCase):
         load = patch('agent.playback.pulse', return_value=self.lib)
         self.load = load.start()
         self.addCleanup(load.stop)
-        self.player = Playback(False)
+        self.player = Playback(False, portable=False)
         self.addCleanup(self.player.close)
 
     def play(self, rate=32000):

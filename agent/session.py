@@ -70,6 +70,17 @@ class Session:
     def photo(self):
         if not self.cfg.camera:
             raise RuntimeError('カメラが許可されていません')
+        if self.cfg.camera.isdecimal():
+            import cv2
+            camera = cv2.VideoCapture(int(self.cfg.camera))
+            try:
+                ok, frame = camera.read()
+                if not ok:
+                    raise RuntimeError('Camera capture failed')
+                self.check()
+                return jpeg(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
+            finally:
+                camera.release()
         data = subprocess.check_output([
             'gst-launch-1.0', '-q', 'v4l2src', 'device=' + self.cfg.camera,
             'num-buffers=1', '!', 'videoconvert', '!', 'jpegenc', '!', 'fdsink', 'fd=1'

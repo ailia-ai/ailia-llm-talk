@@ -1,6 +1,7 @@
-"""PulseAudio/PipeWire PCM and interruptible streamed synthesis."""
+"""Microphone capture and interruptible streamed synthesis."""
 import queue
 import select
+import sys
 import subprocess
 import threading
 import time
@@ -23,6 +24,14 @@ def stop(process):
 
 
 def microphone(source, check):
+    if sys.platform != 'linux':
+        import sounddevice as sd
+        device = int(source) if source and source.isdecimal() else source
+        with sd.InputStream(device=device, samplerate=16000, channels=1, dtype='float32') as stream:
+            while True:
+                check()
+                samples, _ = stream.read(800)
+                yield samples[:, 0].copy()
     cmd = ['parec', '--raw', '--format=float32le', '--channels=1', '--rate=16000', '--latency-msec=50']
     if source:
         cmd.append('--device=' + source)

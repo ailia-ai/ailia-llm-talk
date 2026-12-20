@@ -26,17 +26,21 @@ class LocaleTests(unittest.TestCase):
         self.assertEqual(translate('モデルがありません: /例/model', 'en'), 'Model not found: /例/model')
 
 
-@unittest.skipUnless(sys.platform == 'linux' and os.environ.get('DISPLAY'), 'requires Linux X11 or Xvfb')
+@unittest.skipUnless(sys.platform in ('darwin', 'win32') or os.environ.get('DISPLAY'), 'requires a desktop')
 class WindowTests(unittest.TestCase):
     def test_toggle_does_not_change_input_or_recognition(self):
         from agent.ui import Window
         from main import parse
-        with patch.dict(os.environ, LC_ALL='ja_JP.UTF-8'):
+        with patch('agent.ui.system_language', return_value='ja'):
             w = Window(parse(['--query', '元の文']))
         self.addCleanup(w.root.destroy)
         w.root.update()
         self.assertEqual(w.start_button['text'], '開始')
         w.queries.insert('end', 'です')
+        w.localized_menus['language'][0].current(2)
+        self.assertEqual(w.values['language'].get(), '英語')
+        w.set_language('en')
+        self.assertEqual(w.values['language'].get(), 'English')
         w.localized_menus['language'][0].current(1)
         w.values['whisper'].set('large-v3-turbo')
         for language in ('en', 'ja', 'en'):

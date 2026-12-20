@@ -68,7 +68,7 @@ class Modes(unittest.TestCase):
         self.assertEqual(len(chat.history), 4)
 
 
-@unittest.skipUnless(sys.platform == 'linux' and os.environ.get('DISPLAY'), 'requires X11')
+@unittest.skipUnless(sys.platform in ('darwin', 'win32') or os.environ.get('DISPLAY'), 'requires a desktop')
 class ModeWindow(unittest.TestCase):
     def test_each_mode_can_open_and_return(self):
         from agent.ui import Window

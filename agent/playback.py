@@ -1,5 +1,6 @@
-"""One PulseAudio playback stream per session, shared by successive turns."""
+"""One playback stream per session, shared by successive turns."""
 import ctypes as C
+import sys
 
 import numpy as np
 
@@ -28,13 +29,19 @@ def pulse():
 
 class Playback:
     """Only one writer at a time. Join the playback worker before ending a turn."""
-    def __init__(self, muted):
+    def __init__(self, muted, *, portable=None):
+        self.portable = sys.platform != "linux" if portable is None else portable
         self.muted = muted
         self.lib = None
         self.stream = None
         self.rate = None
 
     def _open(self, rate):
+        if self.portable:
+            import sounddevice as sd
+            self.stream = sd.OutputStream(samplerate=rate, channels=1, dtype='float32')
+            self.rate = rate
+            return
         if self.lib is None:
             self.lib = pulse()
         # PA_SAMPLE_FLOAT32LE, mono. Request 50 ms of buffering in bytes.
@@ -57,19 +64,26 @@ class Playback:
             self.close()
         if not self.stream:
             self._open(rate)
-        # Short writes keep cancellation responsive while PulseAudio paces playback.
+        # Short writes keep cancellation responsive during playback.
         pcm = np.ascontiguousarray(samples, dtype='<f4')
         step = max(1, rate // 50)
         error = C.c_int()
+        if self.portable and not self.stream.active:
+            self.stream.start()
         for pos in range(0, len(pcm), step):
             check()
             chunk = pcm[pos:pos + step]
-            if self.lib.pa_simple_write(self.stream, chunk.ctypes.data, chunk.nbytes, error) < 0:
+            if self.portable:
+                self.stream.write(chunk)
+            elif self.lib.pa_simple_write(self.stream, chunk.ctypes.data, chunk.nbytes, error) < 0:
                 raise RuntimeError(f'PulseAudio write failed ({error.value})')
             meter(chunk)
 
     def drain(self):
         if self.stream:
+            if self.portable:
+                self.stream.stop()
+                return
             error = C.c_int()
             if self.lib.pa_simple_drain(self.stream, error) < 0:
                 raise RuntimeError(f'PulseAudio drain failed ({error.value})')
@@ -77,5 +91,8 @@ class Playback:
     def close(self):
         # Disconnect without draining on interruption, discarding pending samples.
         if self.stream:
-            self.lib.pa_simple_free(self.stream)
+            if self.portable:
+                self.stream.close()
+            else:
+                self.lib.pa_simple_free(self.stream)
             self.stream = None

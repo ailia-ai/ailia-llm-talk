@@ -4,6 +4,7 @@ import io
 import math
 import queue
 from pathlib import Path
+import sys
 import threading
 import time
 import tkinter as tk
@@ -13,6 +14,7 @@ from math import cos, sin, pi
 from PIL import Image, ImageDraw
 
 from .i18n import system_language, translate
+from .models import BACKENDS
 from .session import Session
 from .modes import MODES, SAMPLES
 from .panel import Panel
@@ -180,20 +182,23 @@ class Window:
 
         self.details = tk.Button(frame, command=toggle, **t.button())
         self.details.grid(row=5, column=0, columnspan=2, sticky='ew', padx=5, pady=8)
+        cameras = sorted(str(p) for p in Path('/dev').glob('video[0-9]*')) if sys.platform == 'linux' else ['0']
+        if self.cfg.camera and self.cfg.camera not in cameras:
+            cameras.append(self.cfg.camera)
         fields = [
                   ('whisper','音声認識モデル',['tiny','base','small','medium','large-v3','large-v3-turbo']),
-                  ('speech','音声認識のバックエンド',['neuron','qnn']),
-                  ('language','音声認識の言語',['ja','auto']),
+                  ('speech','音声認識のバックエンド',BACKENDS),
+                  ('language','音声認識の言語',['ja','auto','en']),
                   ('gemma','Gemma 4',['e2b','e4b']),
-                  ('llm','テキスト生成のバックエンド',['neuron','qnn']),
-                  ('voice','GPT-SoVITS V2 Pro',['neuron','qnn']),
-                  ('camera','撮影に使うカメラ',['許可しない', *sorted(str(p) for p in Path('/dev').glob('video[0-9]*'))])]
+                  ('llm','テキスト生成のバックエンド',BACKENDS),
+                  ('voice','GPT-SoVITS V2 Pro',BACKENDS),
+                  ('camera','撮影に使うカメラ',['許可しない', *cameras])]
         for i, (key, caption, choices) in enumerate(fields, 6):
             label(caption, i)
             v = self.values[key] = tk.StringVar(value=getattr(self.cfg, key) or choices[0])
             menu = ttk.Combobox(frame, values=choices, font=t.CONTROL, textvariable=v, state='readonly')
             if key in ('camera', 'language'):
-                names = ['日本語', '自動判定'] if key == 'language' else choices
+                names = ['日本語', '自動判定', '英語'] if key == 'language' else choices
                 self.localized_menus[key] = (menu, choices, names)
             menu.grid(row=i, column=1, sticky='ew', pady=4, padx=6)
             self.widgets[key] = menu
@@ -279,7 +284,7 @@ class Window:
         box = self.widgets['speak']
         if str(box['state']) != 'disabled':
             self.speak = v['speak'].get()
-        allowed = self.current != 'e4b' or v['llm'].get() == 'neuron'
+        allowed = self.current != 'e4b' or v['llm'].get() != 'qnn'
         v['speak'].set(allowed and self.speak)
         box.configure(state='normal' if allowed else 'disabled')
         mode = self.mode()
@@ -322,7 +327,7 @@ class Window:
                 else:
                     self.sources[key].pack_forget()
             if mode == 'speech2text' and self.media.get() == 'sample':
-                visible.discard(8)  # The Kotlin sample is in English. Auto-detect it.
+                visible.discard(8)  # The sample is in English. Auto-detect it.
             if self.media.get() == 'camera':
                 visible.add(12)
             if self.media.get() == 'file':

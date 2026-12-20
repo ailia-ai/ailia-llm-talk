@@ -1,10 +1,23 @@
 """Display strings only. SDK settings, test utterances and chat stay independent."""
 import os
+import sys
 import re
 
 
 def system_language(env=None):
-    """Read the Linux session's message locale, never the numeric or encoding locale."""
+    """Prefer the operating system UI language on desktop platforms."""
+    if env is None and sys.platform == 'win32':
+        import ctypes
+        return 'ja' if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3ff == 17 else 'en'
+    if env is None and sys.platform == 'darwin':
+        import subprocess
+        try:
+            languages = subprocess.check_output(['defaults', 'read', '-g', 'AppleLanguages'], text=True)
+            first = re.search(r'[a-zA-Z]+', languages)
+            if first:
+                return 'ja' if first.group().lower() == 'ja' else 'en'
+        except (OSError, subprocess.CalledProcessError):
+            pass
     env = os.environ if env is None else env
     for key in ('LC_ALL', 'LC_MESSAGES', 'LANGUAGE', 'LANG'):
         value = env.get(key, '').split(':')[0].strip()
@@ -44,7 +57,7 @@ EN = {
     '音声認識モデル': 'Speech recognition model',
     '音声認識のバックエンド': 'Speech recognition backend',
     '音声認識の言語': 'Recognition language',
-    '日本語': 'Japanese',
+    '日本語': 'Japanese', '英語': 'English',
     '自動判定': 'Auto-detect',
     'テキスト生成のバックエンド': 'Text generation backend',
     '撮影に使うカメラ': 'Camera',

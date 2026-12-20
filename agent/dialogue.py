@@ -1,4 +1,4 @@
-"""Gemma Voice Agent protocol, following ailia-models-kotlin/neuron."""
+"""Gemma Voice Agent conversation and tool calls."""
 import base64
 import json
 import math
