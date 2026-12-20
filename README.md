@@ -31,100 +31,26 @@ LLM、VLM、ALM、Tool Use はプリセットをクリックするだけでも�
 
 ## セットアップ
 
-Python 3.11 以降、Tk、C++17 対応コンパイラ、ailia Speech 1.7.0、ailia LLM 1.6.0、ailia Voice 1.7.0 と有効なライセンスを用意してください。SDK とモデルはリポジトリに含まれていません。
-
-### 1. 実行環境を用意する
-
-- **Windows x64** — Visual Studio の「C++ によるデスクトップ開発」をインストールし、x64 Native Tools Command Prompt で実行します。
-- **macOS** — Xcode Command Line Tools と Tk を含む Python を使います。
-- **Linux x86_64 / ARM64** — マイク入力と再生には PulseAudio または PipeWire の PulseAudio 互換機能を使います。Debian では次のパッケージをインストールします。
-
-```sh
-sudo apt install g++ python3-tk python3-venv libpulse0 pulseaudio-utils fonts-noto-cjk
-# /dev/video0 などのカメラを使う場合
-sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-base
-```
-
-リポジトリ直下で仮想環境を作り、有効にします。
-
-```sh
-python -m venv .venv
-# Windows（コマンドプロンプト）
-.venv\Scripts\activate.bat
-# macOS / Linux
-source .venv/bin/activate
-```
-
-macOS や Linux で `python` が見つからない場合は、仮想環境を作るときに `python3` を使ってください。
-
-### 2. SDK を配置する
-
-リポジトリ直下に `sdk` を作り、3製品の配布物の `cpp` ディレクトリから次のファイルをまとめて配置します。Python と同じアーキテクチャのバイナリを使ってください。
-
-- ヘッダーは `ailia.h`、`ailia_call.h`、`ailia_audio.h`、`ailia_tokenizer.h`、`ailia_speech.h`、`ailia_speech_util.h`、`ailia_voice.h`、`ailia_voice_util.h` です。
-- Windows は DLL とインポートライブラリ（`.lib`）、macOS は `.dylib`、Linux は `.so` と各依存ライブラリを配置します。Linux ARM64 用バイナリは `cpp/prebuilt/linux/arm64-v8a` にあります。
-- SDK を別の場所に置く場合は環境変数 `AILIA_SDK` にそのディレクトリを指定します。ヘッダーだけ別の場所に置く場合は `SDK_INCLUDE` を指定します。
-
-Linux ではビルド時と実行時にライブラリの検索先を設定します。
-
-```sh
-export LD_LIBRARY_PATH="$PWD/sdk${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-```
-
-### 3. ビルドと起動
-
-Windows、macOS、Linux で CPU を使って6モードを試す手順です。初回のモデル取得には数 GB の空き容量とインターネット接続が必要です。
+Tk を含む Python 3.11 以降と、有効な ailia ライセンスを用意してください。リポジトリ直下で次のコマンドを実行します。
 
 ```sh
 python -m pip install -r requirements.txt
-python build.py
-python prepare_assets.py --cpu
-python main.py --backend cpu
+python main.py
 ```
 
-`build.py` は Speech と Voice のコールバックを接続する共有ライブラリを作成します。SDK を更新したときは再ビルドしてください。マイクとカメラを使う場合は OS のアクセス許可を確認してください。
+初回はインターネット接続と数 GB の空き容量が必要です。デモを開始すると、必要なモデルは `models` に、辞書やサンプルは `assets` にダウンロードされます。次回からは保存済みのファイルを使います。
 
-標準の CPU 構成では Whisper Medium と GPT-SoVITS V2 Pro の ONNX、Gemma 4 E2B の GGUF を `models` に配置します。辞書や補助モデル、サンプル画像と音声の保存先は `assets` です。軽量な音声認識モデルを試す場合は、取得時と起動時の両方で同じモデルを指定します。
+Linux でマイクとスピーカーを使うには PulseAudio または PipeWire の PulseAudio 互換機能が必要です。Debian での追加パッケージは次のとおりです。
 
 ```sh
-python prepare_assets.py --cpu --whisper tiny
-python main.py --backend cpu --whisper tiny
+sudo apt install python3-tk libpulse0 pulseaudio-utils fonts-noto-cjk
+# カメラを使う場合
+sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-base
 ```
 
 ## NPU を使う場合
 
-SDK に対応するプラグインと端末のランタイムを用意します。デモを選んで「開始」を押すと、選択したモードに足りない NPU モデルと補助ファイルを自動でダウンロードします。画面を開いただけではダウンロードしません。初回はインターネット接続と数 GB の空き容量が必要です。
-
-```sh
-# MediaTek Genio 520
-python main.py --backend neuron --neuron-soc mt8391
-
-# Qualcomm SM7635
-python main.py --backend qnn --qnn-soc sm7635
-```
-
-モデルは `models`、辞書やサンプルは `assets` に保存されます。次回からは保存済みのファイルを使います。同名の既存モデルは上書きしないため、旧版を更新する場合は別の保存先を `--models` で指定してください。
-
-### オフラインで使うための事前ダウンロード
-
-接続できる環境で次のいずれかを実行すると、6モード分をまとめて取得できます。標準構成は Whisper Medium、Gemma 4 E2B、GPT-SoVITS V2 Pro です。
-
-```sh
-python prepare_assets.py --neuron --neuron-soc mt8391
-python prepare_assets.py --neuron --neuron-soc mt6991
-python prepare_assets.py --qnn --qnn-soc sm7635
-```
-
-`--mode` を指定すると、そのモードで使うモデルだけを取得します。起動時に `--offline` を付けると、不足ファイルがあってもダウンロードしません。たとえば Genio 520 で音声認識だけを試す場合は次のように実行します。
-
-```sh
-python prepare_assets.py --neuron --mode speech2text --whisper tiny
-python main.py --backend neuron --mode speech2text --whisper tiny --offline
-```
-
-事前取得と起動で `--whisper`、`--gemma`、`--mtp` / `--no-mtp`、SoC、保存先を揃えてください。Neuron の既定値は `mt8391`、QNN は `sm7635` です。
-
-「詳細設定」で音声認識、テキスト生成、音声合成の実行先を個別に選べます。コマンドラインでは `--speech`、`--llm`、`--voice` が `--backend` より優先されます。MTP は E2B で有効、E4B で無効です。`--no-mtp` なら assistant は不要です。mmproj は Voice Agent、VLM、ALM で使います。QNN の E4B ではメモリ消費を抑えるため、応答の読み上げを無効にします。
+通常どおり `python main.py` で起動します。ailia Speech、ailia LLM、ailia Voice がそれぞれ取得した SoC 名に応じて、MediaTek では Neuron、Qualcomm では QNN のモデルを自動選択します。対応する SoC 名を取得できない製品は CPU で実行します。すべて CPU で実行する場合は `--backend cpu` を指定します。
 
 ## コマンドラインで試す
 

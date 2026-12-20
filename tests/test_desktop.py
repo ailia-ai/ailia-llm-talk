@@ -5,20 +5,26 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from agent.audio import microphone
-from agent.models import default_backend, gemma_files, whisper_files
+from agent.models import package, gemma_files, whisper_files
 from agent.playback import Playback
-from agent.sdk import Gemma, Handle, Speech
+from agent.sdk import Gemma, Speech
 from main import parse
 
 
 class DesktopTests(unittest.TestCase):
-    def test_defaults(self):
-        for platform in ('darwin', 'win32', 'linux'):
-            with patch.object(sys, 'platform', platform), patch('agent.models.Path.glob', return_value=[]):
-                cfg = parse([])
-                self.assertEqual((cfg.mode, cfg.llm, cfg.speech, cfg.voice), ('voiceagent', 'cpu', 'cpu', 'cpu'))
-        with patch.object(sys, 'platform', 'linux'), patch('agent.models.Path.glob', return_value=['adapter']):
-            self.assertEqual(default_backend(), 'neuron')
+    @patch('agent.models.GPTSoVITSV2Pro.get_model_name', return_value='MT6991')
+    @patch('agent.models.AiliaLLM.get_model_name', return_value='sm8550')
+    @patch('agent.models.AiliaSpeechModel.get_model_name', side_effect=RuntimeError('unavailable'))
+    def test_auto_selection(self, speech, llm, voice):
+        cfg = parse([])
+        self.assertEqual((cfg.mode, cfg.llm, cfg.speech, cfg.voice), ('voiceagent', 'qnn', 'cpu', 'neuron'))
+        self.assertEqual(package(cfg, 'voice').name, 'gpt_sovits_v2_pro_mt6991_int16.neuron')
+        self.assertEqual(package(cfg, 'llm', 'mtp').name, 'gemma4-e2b-sm8550-int16-mtp.qnn')
+        llm.return_value = 'unknown'
+        self.assertEqual(parse([]).llm, 'cpu')
+        cfg = parse(['--backend', 'cpu', '--voice', 'neuron', '--neuron-soc', 'mt8391'])
+        self.assertEqual(cfg.llm, 'cpu')
+        self.assertEqual(package(cfg, 'voice').name, 'gpt_sovits_v2_pro_mt8391_int16.neuron')
 
     def test_cpu_model_paths(self):
         cfg = parse(['--backend', 'cpu', '--gemma', 'e4b', '--whisper', 'large-v3-turbo'])
@@ -27,19 +33,16 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(len(whisper_files('large-v3')), 4)
         for size in ('e2b', 'e4b'):
             self.assertEqual(gemma_files(size)['mtp'], f'gemma-4-{size.upper()}-it-qat-Q4_0.gguf')
-        with patch('agent.sdk.model_path', side_effect=lambda p: p.name):
-            speech, llm = MagicMock(), MagicMock()
-            Speech.open(speech, cfg, lambda _: 0)
-            speech.call.assert_any_call('OpenModelFileA', 'encoder_turbo.opt.onnx', 'decoder_turbo_fix_kv_cache.opt.onnx', 5)
-            Gemma.open(llm, cfg)
-            llm.select_cpu.assert_called_once()
-            llm.call.assert_any_call('OpenMultimodalProjectorFileA', 'gemma-4-E4B-it-mmproj-BF16.gguf')
-
-    def test_windows_wide_paths(self):
-        handle = MagicMock(api='ailiaSpeech')
-        with patch.object(sys, 'platform', 'win32'):
-            Handle.call(handle, 'OpenVadFileA', '音声.onnx'.encode(), 0)
-        handle.lib.ailiaSpeechOpenVadFileW.assert_called_once_with(handle.ptr, '音声.onnx', 0)
+        speech = MagicMock()
+        Speech.open(speech, cfg, lambda _: 0)
+        encoder, decoder, typ = speech.model.open.call_args.args
+        self.assertEqual((encoder.name, decoder.name, typ), ('encoder_turbo.opt.onnx', 'decoder_turbo_fix_kv_cache.opt.onnx', 5))
+        llm = MagicMock()
+        llm.get_backend_list.return_value = [{'backend_name': 'CPU', 'idx': 1}]
+        with patch('agent.sdk.ailia_llm.dll.ailiaLLMGetContextSize'):
+            Gemma.load(llm, cfg)
+        llm.set_backend.assert_called_once_with(1)
+        self.assertTrue(llm.open_multimodal_projector.call_args.args[0].endswith('gemma-4-E4B-it-mmproj-BF16.gguf'))
 
     def test_microphone_and_persistent_output(self):
         sd = MagicMock()

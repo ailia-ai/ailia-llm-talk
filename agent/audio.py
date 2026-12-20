@@ -106,7 +106,7 @@ class Synth:
 
     def _open(self, cfg):
         self.voice = Voice()
-        self.voice.open(cfg)
+        self.voice.load(cfg)
 
     def query(self, text):
         return self.worker.submit(self.voice.synthesize_query, text).result()

@@ -1,13 +1,6 @@
 __pycache__
 models/
 chat_verbally/
-agent/bridge.so
 assets/
 
-sdk/
-agent/bridge.dylib
-agent/bridge.dll
-agent/bridge.lib
-agent/bridge.exp
-agent/bridge.obj
 .venv/

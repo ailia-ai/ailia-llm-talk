@@ -4,7 +4,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .models import package
+from .models import VOICE, package, whisper_files
 
 BASE = 'https://storage.googleapis.com/ailia-models/'
 GROUPS = [
@@ -20,7 +20,8 @@ GROUPS = [
 SAMPLES = ('https://raw.githubusercontent.com/ailia-ai/ailia-models-kotlin/'
            'c38be5fcccb4bae8e42d6da4376976e20cf158c8/app/src/main/res/raw/')
 
-NPU_PATHS = {
+MODEL_PATHS = {
+    'cpu': {'speech': 'whisper', 'llm': 'gemma', 'voice': 'gpt-sovits-v2-pro'},
     'neuron': {'speech': 'whisper/neuron_adapter/v1.7.0', 'llm': 'gemma/neuron_adapter/v1.6.0',
                'voice': 'gpt-sovits-v2-pro/neuron_adapter/v1.7.0'},
     'qnn': {'speech': 'whisper/qnn/v1.6.0', 'llm': 'gemma/qnn/v1.6.0',
@@ -59,11 +60,11 @@ def fetch(url, path, progress=print, check=lambda: None):
 
 
 def products(mode, voice):
-    if mode in ('voiceagent', 'speech2text', 'all'):
+    if mode in ('voiceagent', 'speech2text'):
         yield 'speech'
     if mode != 'speech2text':
         yield 'llm'
-    if mode in ('voiceagent', 'all') and voice:
+    if mode == 'voiceagent' and voice:
         yield 'voice'
 
 
@@ -77,14 +78,10 @@ def auxiliary(assets, selected, samples, progress=print, check=lambda: None):
                 fetch(BASE + folder + '/' + name, assets / local / name, progress, check)
 
 
-def prepare_npu(cfg, progress=print, check=lambda: None):
-    selected = [p for p in products(cfg.mode, cfg.speak or cfg.query) if getattr(cfg, p) != 'cpu']
-    if not selected:
-        return
+def prepare_models(cfg, progress=print, check=lambda: None):
+    selected = list(products(cfg.mode, cfg.speak or cfg.query))
     samples = []
-    if cfg.mode == 'all':
-        samples = ['person.jpg', 'demo.wav']
-    elif cfg.mode == 'vlm' and not (cfg.input or cfg.camera):
+    if cfg.mode == 'vlm' and not (cfg.input or cfg.camera):
         samples = ['person.jpg']
     elif cfg.mode == 'alm' and not (cfg.input or cfg.mic):
         samples = ['demo.wav']
@@ -93,14 +90,19 @@ def prepare_npu(cfg, progress=print, check=lambda: None):
     auxiliary(Path(cfg.assets), selected, samples, progress, check)
     for product in selected:
         backend = getattr(cfg, product)
+        folder = BASE + MODEL_PATHS[backend][product] + '/'
+        if backend == 'cpu' and product != 'llm':
+            for name in whisper_files(cfg.whisper) if product == 'speech' else VOICE:
+                fetch(folder + name, Path(cfg.models) / name, progress, check)
+            continue
         suffixes = ['']
         if product == 'llm':
             suffixes = ['mtp']
             if cfg.mtp:
                 suffixes.append('mtp-assistant')
-            if cfg.mode in ('voiceagent', 'vlm', 'alm', 'all'):
+            if cfg.mode in ('voiceagent', 'vlm', 'alm'):
                 suffixes.append('mmproj')
         for suffix in suffixes:
             path = package(cfg, product, suffix)
             remote = path.name.replace('-v1.6.0.qnn', '.qnn')
-            fetch(BASE + NPU_PATHS[backend][product] + '/' + remote, path, progress, check)
+            fetch(folder + remote, path, progress, check)

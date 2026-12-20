@@ -1,12 +1,10 @@
 """Standalone Gemma demos. A session owns its history and at most one media input."""
 import base64
-import json
 import math
 import time
 from pathlib import Path
 
 from .dialogue import arguments, preview, result
-from .sdk import encode
 
 MODES = {'voiceagent': 'Voice Agent', 'llm': 'LLM', 'vlm': 'VLM', 'alm': 'ALM',
          'tooluse': 'Tool Use', 'speech2text': 'Speech2Text'}
@@ -32,8 +30,8 @@ class Chat:
         self.history = []
         if mode == 'llm':
             self.history.append(dict(role='system', content='You are a helpful assistant. Keep your responses brief and concise.'))
-        model.call('SetTools', encode(TOOLS) if mode == 'tooluse' else None)
-        model.call('SetThinking', 0)
+        model.set_tools(TOOLS if mode == 'tooluse' else None)
+        model.set_thinking(False)
 
     def user(self, text):
         if self.history or self.media is None:
@@ -61,19 +59,18 @@ class Chat:
         turn = [self.user(text)]
         for _ in range(8):
             check()
-            self.model.call('SetPromptJson', encode(self.history + turn))
             raw = ''
-            while True:
+            for delta in self.model.stream(self.history + turn):
                 check()
-                if self.model.number('Generate'):
-                    break
-                raw += self.model.string('GetDeltaText').decode(errors='replace')
+                raw += delta
                 if start is not None and raw:
                     self.emit('ttft', time.monotonic() - start)
                     start = None
                 self.emit('answer', preview(raw))
             check()
-            response = json.loads(self.model.string('GetResponseJson'))
+            if self.model.context_full():
+                raise RuntimeError('対話がコンテキストに収まりません')
+            response = self.model.get_response_json()
             turn.append(response)
             calls = response.get('tool_calls') or []
             if not calls:
@@ -87,7 +84,7 @@ class Chat:
                 raise RuntimeError('Unexpected tool call')
             for call in calls:
                 check()
-                data = self.execute(call)
-                self.emit('tool', call['function']['name'] + ' → ' + encode(data).decode())
-                turn.append(result(call, data))
+                reply = result(call, self.execute(call))
+                self.emit('tool', call['function']['name'] + ' → ' + reply['content'])
+                turn.append(reply)
         raise RuntimeError('ツールの呼び出しが上限に達しました')

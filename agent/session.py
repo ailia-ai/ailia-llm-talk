@@ -10,7 +10,7 @@ from contextlib import closing, ExitStack
 import numpy as np
 from PIL import Image, ImageOps
 
-from .download import prepare_npu
+from .download import prepare_models
 from .audio import Recorder, Stream, Synth
 from .playback import Playback
 from .dialogue import Cancelled, Dialogue, Phrases
@@ -288,7 +288,7 @@ class Session:
                 self.check()
                 self.emit('progress', 'Gemma 4 ' + cfg.gemma.upper())
                 with Gemma() as model:
-                    model.open(cfg)
+                    model.load(cfg)
                     self.check()
                     self.emit('progress', '')
                     chat = Chat(model, cfg.mode, self.emit, media)
@@ -342,7 +342,7 @@ class Session:
     def run(self):
         self.emit('state', '準備中')
         if not self.cfg.offline:
-            prepare_npu(self.cfg, lambda message: self.emit('progress', message), self.check)
+            prepare_models(self.cfg, lambda message: self.emit('progress', message), self.check)
         if self.cfg.mode != 'voiceagent':
             return self.standalone()
         with ExitStack() as stack:
@@ -357,7 +357,7 @@ class Session:
             self.check()
             self.emit('progress', 'Gemma 4 ' + self.cfg.gemma.upper())
             model = stack.enter_context(Gemma())
-            model.open(self.cfg)
+            model.load(self.cfg)
             self.chat = Dialogue(model, self.emit, self.photo)
             self.emit('progress', '')
             stack.callback(self.cleanup_mic)

@@ -1,16 +1,31 @@
 """Shared model names for setup and inference."""
 from pathlib import Path
 import re
-import sys
+from ailia_llm import AiliaLLM
+from ailia_speech import AiliaSpeechModel
+from ailia_voice import GPTSoVITSV2Pro
 
 BACKENDS = ('cpu', 'neuron', 'qnn')
 VOICE = ('t2s_fsdec.onnx', 't2s_sdec.opt.onnx', 'vits.onnx')
 
 
-def default_backend():
-    if sys.platform == 'linux' and any(Path('/usr/lib').glob('libneuron*adapter*.so*')):
-        return 'neuron'
-    return 'cpu'
+def configure_backends(cfg):
+    cfg.socs = {}
+    for product, api in [('speech', AiliaSpeechModel), ('llm', AiliaLLM), ('voice', GPTSoVITSV2Pro)]:
+        requested = getattr(cfg, product) or cfg.backend
+        detected = 'cpu'
+        if requested != 'cpu':
+            try:
+                soc = (api.get_model_name() or '').lower()
+            except RuntimeError:
+                soc = ''
+            if re.fullmatch(r'mt[0-9]+', soc):
+                detected = 'neuron'
+            elif re.fullmatch(r'(sm|sc|qcs|qcm|sa)[0-9]+[a-z]*', soc):
+                detected = 'qnn'
+            if detected != 'cpu':
+                cfg.socs[product] = (detected, soc)
+        setattr(cfg, product, requested or detected)
 
 
 def whisper_files(size):
@@ -38,6 +53,9 @@ def package(cfg, product, suffix=''):
             raise ValueError(f'{product} uses ONNX files on CPU')
         return Path(cfg.models) / gemma_files(cfg.gemma)[suffix]
     soc = cfg.qnn_soc if backend == 'qnn' else cfg.neuron_soc
+    if not soc:
+        detected, name = cfg.socs.get(product, (None, None))
+        soc = name if backend == detected else ('sm7635' if backend == 'qnn' else 'mt8391')
     if not re.fullmatch(r'[a-zA-Z0-9_-]+', soc):
         raise ValueError(f'Invalid SoC: {soc}')
     if product == 'voice':

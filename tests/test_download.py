@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from agent.download import fetch, prepare_npu
+from agent.download import fetch, prepare_models
 from agent.session import Session
 from main import parse
 
@@ -16,14 +16,20 @@ class DownloadTests(unittest.TestCase):
         self.root = Path(tmp.name)
 
     def config(self, *args):
-        return parse(['--backend', 'neuron', '--models', str(self.root),
+        return parse(['--backend', 'neuron', '--neuron-soc', 'mt8391', '--qnn-soc', 'sm7635',
+                      '--models', str(self.root),
                       '--assets', str(self.root / 'assets'), *args])
 
     def urls(self, *args):
         with patch('agent.download.fetch') as download:
-            prepare_npu(self.config(*args))
+            prepare_models(self.config(*args))
             return [call.args[0].split('ailia-models/')[-1] for call in download.call_args_list
                     if call.args[1].parent == self.root]
+
+    def test_auto_neuron_download(self):
+        with patch('agent.models.AiliaLLM.get_model_name', return_value='mt6991'), patch('agent.download.fetch') as fetch:
+            prepare_models(parse(['--mode', 'llm', '--no-mtp', '--models', str(self.root)]))
+        self.assertTrue(fetch.call_args.args[0].endswith('/gemma/neuron_adapter/v1.6.0/gemma4-e2b-mt6991-int16-mtp.neuron'))
 
     def test_default_voice_agent(self):
         self.assertEqual(self.urls(), [
@@ -37,16 +43,19 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(self.urls('--mode', 'tooluse', '--gemma', 'e4b', '--neuron-soc', 'mt6991'),
                          ['gemma/neuron_adapter/v1.6.0/gemma4-e4b-mt6991-int16-mtp.neuron'])
         self.assertEqual(self.urls('--speech', 'cpu', '--llm', 'qnn', '--no-speak', '--no-mtp'),
-                         ['gemma/qnn/v1.6.0/gemma4-e2b-sm7635-int16-mtp.qnn',
+                         ['whisper/encoder_medium.opt3.onnx', 'whisper/decoder_medium_fix_kv_cache.opt3.onnx',
+                          'gemma/qnn/v1.6.0/gemma4-e2b-sm7635-int16-mtp.qnn',
                           'gemma/qnn/v1.6.0/gemma4-e2b-sm7635-int16-mmproj.qnn'])
         self.assertEqual(self.urls('--backend', 'qnn', '--mode', 'speech2text', '--whisper', 'tiny'),
                          ['whisper/qnn/v1.6.0/whisper-tiny-sm7635-int16.qnn'])
-        self.assertEqual(self.urls('--backend', 'cpu'), [])
+        self.assertEqual(self.urls('--backend', 'cpu', '--mode', 'llm', '--no-mtp'),
+                         ['gemma/gemma-4-E2B-it-qat-Q4_0.gguf'])
+        self.assertIn('gpt-sovits-v2-pro/vits.onnx', self.urls('--backend', 'cpu'))
 
     def test_local_qnn_files_and_offline(self):
         (self.root / 'gemma4-e2b-sm7635-int16-mtp-v1.6.0.qnn').write_bytes(b'cached')
         with patch('agent.download.urllib.request.urlopen') as request:
-            prepare_npu(self.config('--mode', 'llm', '--llm', 'qnn', '--no-mtp'))
+            prepare_models(self.config('--mode', 'llm', '--llm', 'qnn', '--no-mtp'))
             session = Session(self.config('--mode', 'llm', '--offline'), Mock())
             with patch.object(session, 'standalone'):
                 session.run()

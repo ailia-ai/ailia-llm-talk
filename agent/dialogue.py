@@ -6,7 +6,6 @@ import re
 import subprocess
 from pathlib import Path
 
-from .sdk import NativeError, encode
 
 PROMPT = ("You are a helpful voice assistant. Use tools to perform requested actions. "
           "Always answer by calling functions: call speak to talk to the user, after any other function results.")
@@ -77,7 +76,7 @@ def arguments(call):
 
 
 def result(call, data):
-    return dict(role='tool', tool_call_id=call['id'], content=encode(data).decode())
+    return dict(role='tool', tool_call_id=call['id'], content=json.dumps(data, ensure_ascii=False, separators=(',', ':')))
 
 
 class Dialogue:
@@ -112,8 +111,8 @@ class Dialogue:
         tools = json.loads(TOOLS)
         if self.temperature is not None:
             tools[0]['function']['description'] = f'エアコンの設定温度を変更します。現在は{self.temperature}度です。'
-        model.call('SetTools', encode(tools))
-        model.call('SetThinking', 0)
+        model.set_tools(tools)
+        model.set_thinking(False)
         turn = [dict(role='user', content=text)]
         prior = self.history[-3:]
         continued = partial = ''
@@ -125,31 +124,26 @@ class Dialogue:
                 messages = [dict(role='system', content=system)] + sum(prior, []) + turn
                 raw = partial = ''
                 complete = False
-                try:
-                    model.call('SetPromptJson', encode(messages))
-                    space = model.context - model.number('GetPromptTokenCount') - 16
-                    if space < 256 and prior:
-                        prior = prior[1:]
-                        continue
-                    while space >= 64:
-                        check()
-                        if model.number('Generate'):
-                            complete = True
+                space = None
+                for delta in model.stream(messages):
+                    check()
+                    if space is None:
+                        space = model.context - model.prompt_token_count() - 16
+                        if space < 64 or (space < 256 and prior):
                             break
-                        raw += model.string('GetDeltaText').decode(errors='replace')
-                        visible = preview(raw)
-                        check()
-                        if visible != partial:
-                            partial = visible
-                            self.emit('answer', continued + partial)
-                            phrases.update(continued + partial)
-                        used = model.number('GetGeneratedTokenCount')
-                        if used + 4 >= space or (used >= space - max(32, space // 8)
-                                                and re.search(r'[。！？!?\n]\s*$', partial)):
-                            break
-                except NativeError as exc:
-                    if exc.status != -8:
-                        raise
+                    raw += delta
+                    visible = preview(raw)
+                    check()
+                    if visible != partial:
+                        partial = visible
+                        self.emit('answer', continued + partial)
+                        phrases.update(continued + partial)
+                    used = model.generated_token_count()
+                    if used + 4 >= space or (used >= space - max(32, space // 8)
+                                            and re.search(r'[。！？!?\n]\s*$', partial)):
+                        break
+                else:
+                    complete = not model.context_full()
                 if not complete:
                     if prior and not partial:
                         prior = prior[1:]
@@ -165,7 +159,7 @@ class Dialogue:
                     partial = ''
                     continue
                 check()
-                response = json.loads(model.string('GetResponseJson'))
+                response = model.get_response_json()
                 calls = response.get('tool_calls') or []
                 spoken = ''.join(arguments(c)['text'] for c in calls if c['function']['name'] == 'speak')
                 answer = continued + ((response.get('content') or '') + spoken).strip()

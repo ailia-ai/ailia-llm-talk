@@ -1,7 +1,7 @@
 """ailia LLM Talk — offline voice and multimodal chat."""
 import argparse
 
-from agent.models import BACKENDS, default_backend
+from agent.models import BACKENDS, configure_backends
 
 
 def parse(argv=None):
@@ -13,11 +13,11 @@ def parse(argv=None):
     parser.add_argument('--mic', action='store_true', help='Record ALM input from the microphone')
     parser.add_argument('--models', default='models')
     parser.add_argument('--assets', default='assets')
-    parser.add_argument('--backend', choices=BACKENDS, default=default_backend())
+    parser.add_argument('--backend', choices=BACKENDS)
     for name in ['speech', 'llm', 'voice']:
         parser.add_argument('--' + name, choices=BACKENDS)
-    parser.add_argument('--neuron-soc', default='mt8391')
-    parser.add_argument('--qnn-soc', default='sm7635')
+    parser.add_argument('--neuron-soc')
+    parser.add_argument('--qnn-soc')
     parser.add_argument('--whisper', choices=['tiny', 'base', 'small', 'medium', 'large-v3', 'large-v3-turbo'], default='medium')
     parser.add_argument('--gemma', choices=['e2b', 'e4b'], default='e2b')
     parser.add_argument('--language', choices=['ja', 'auto', 'en'], default='ja')
@@ -28,7 +28,7 @@ def parse(argv=None):
     parser.add_argument('--source', help='Microphone name or device index')
     parser.add_argument('--camera', help='Camera index or Linux /dev/video path')
     parser.add_argument('--mute', action='store_true', help='Skip audio output, still synthesize')
-    parser.add_argument('--offline', action='store_true', help='Never download missing NPU models or assets')
+    parser.add_argument('--offline', action='store_true', help='Never download missing models or assets')
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--start', action='store_true', help='Skip setup screen')
     cfg = parser.parse_args(argv)
@@ -40,9 +40,7 @@ def parse(argv=None):
         parser.error('choose either --camera or --input')
     if cfg.mode == 'speech2text' and cfg.query:
         parser.error('use --input with a WAV file for speech2text')
-    for name in ['speech', 'llm', 'voice']:
-        if not getattr(cfg, name):
-            setattr(cfg, name, cfg.backend)
+    configure_backends(cfg)
     if cfg.query and any(not s.strip() for s in cfg.query):
         parser.error('--query requires non-empty text')
     if cfg.mtp is None:

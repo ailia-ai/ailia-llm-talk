@@ -20,31 +20,37 @@ class FakeGemma:
                                ('speak', {'text': '変更しました。'}), ('speak', {'text': 'はい。'})])
         self.prompts = []
 
-    def call(self, method, *args):
-        if method == 'SetPromptJson':
-            self.prompts.append(json.loads(args[0]))
+    def set_tools(self, tools):
+        pass
 
-    def number(self, method):
-        return 1
+    def set_thinking(self, enabled):
+        pass
 
-    def string(self, method):
+    def stream(self, messages):
+        self.prompts.append(messages)
+        return iter(())
+
+    def context_full(self):
+        return False
+
+    def get_response_json(self):
         name, args = next(self.responses)
-        return json.dumps(dict(role='assistant', content='', tool_calls=[
-            dict(id='call_0', type='function', function=dict(name=name, arguments=json.dumps(args)))])).encode()
+        return dict(role='assistant', content='', tool_calls=[
+            dict(id='call_0', type='function', function=dict(name=name, arguments=json.dumps(args)))])
 
 
 class Tests(unittest.TestCase):
     def test_names(self):
         for backend, soc in [('qnn', 'sm7635'), ('neuron', 'mt8391')]:
-            cfg = parse(['--backend', backend])
+            cfg = parse(['--backend', backend, '--' + backend + '-soc', soc])
             self.assertTrue(cfg.mtp)
             self.assertEqual(package(cfg, 'speech').name, f'whisper-medium-{soc}-int16.{backend}')
             self.assertEqual(package(cfg, 'llm', 'mtp').name, f'gemma4-e2b-{soc}-int16-mtp.{backend}')
             self.assertEqual(package(cfg, 'voice').name, f'gpt_sovits_v2_pro_{soc}_int16.{backend}')
             calls = []
             for product in ('llm', 'voice', 'speech'):
-                switching(SimpleNamespace(call=lambda *a: calls.append(a)), cfg, product)
-            self.assertEqual(calls, [('SetQNNGraphSwitching', 1)] * (3 if backend == 'qnn' else 0))
+                switching(SimpleNamespace(set_qnn_graph_switching=calls.append), cfg, product)
+            self.assertEqual(calls, [True] * (3 if backend == 'qnn' else 0))
             cfg = parse(['--backend', backend, '--gemma', 'e4b'])
             self.assertFalse(cfg.mtp)
             self.assertEqual(cfg.speak, backend == 'neuron')
@@ -54,10 +60,10 @@ class Tests(unittest.TestCase):
         def fail(text):
             self.assertEqual(text, '一足す一はいくつですか。')
             raise RuntimeError('TTS failed')
-        voice = SimpleNamespace(call=lambda *args: changes.append(args[2]), synthesize=fail)
+        voice = SimpleNamespace(set_sampling_parameters=lambda *args: changes.append(args), synthesize=fail)
         with self.assertRaisesRegex(RuntimeError, 'TTS failed'):
             Voice.synthesize_query(voice, '一足す一はいくつですか。')
-        self.assertEqual(changes, [1, -1])
+        self.assertEqual(changes, [(1, 1, 1, 1.35), ()])
 
     def test_stream(self):
         raw = '  <|tool_call>call:take_photo{}<tool_call|>' + SPEAK + '今日は25.5度です。' + QUOTE

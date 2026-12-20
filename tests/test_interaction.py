@@ -1,4 +1,4 @@
-"""Exercise the GUI/worker protocol without requiring a display or SDK."""
+"""Exercise the GUI/worker protocol without requiring a display or model files."""
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -18,7 +18,7 @@ class Interaction(unittest.TestCase):
                 patch.object(session, 'read_media', side_effect=[b'old', OSError('bad file'), b'new']):
             chat.side_effect = [MagicMock() for _ in range(3)]
             session.run()
-        gemma.return_value.__enter__.return_value.open.assert_called_once()
+        gemma.return_value.__enter__.return_value.load.assert_called_once()
         self.assertEqual([call.args[-1] for call in chat.call_args_list], [b'old', b'new', b'new'])
         emit.assert_any_call('warning', 'bad file')
         self.assertEqual(sum(c.args[0] == 'reset' for c in emit.call_args_list), 2)

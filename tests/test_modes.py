@@ -20,11 +20,10 @@ class Modes(unittest.TestCase):
             if mode == 'speech2text':
                 continue
             model = MagicMock()
-            with self.subTest(mode=mode), patch('agent.sdk.model_path', side_effect=str):
-                Gemma.open(model, parse(['--mode', mode, '--no-mtp']))
-                opened = [c.args[0] for c in model.call.call_args_list]
-                self.assertEqual('OpenMultimodalProjectorFileA' in opened, mode in ('voiceagent', 'vlm', 'alm'))
-                self.assertNotIn('OpenMtpModelFileA', opened)
+            with self.subTest(mode=mode), patch('agent.sdk.ailia_llm.dll.ailiaLLMGetContextSize'):
+                Gemma.load(model, parse(['--backend', 'neuron', '--mode', mode, '--no-mtp']))
+                self.assertEqual(model.open_multimodal_projector.called, mode in ('voiceagent', 'vlm', 'alm'))
+                model.open_mtp_model.assert_not_called()
 
     def test_standalone_sessions(self):
         for mode in ('speech2text', 'llm', 'vlm', 'alm', 'tooluse'):
@@ -43,7 +42,8 @@ class Modes(unittest.TestCase):
     def test_media_order_and_followup(self):
         for mode, kinds in [('vlm', ['image', 'text']), ('alm', ['text', 'audio'])]:
             model = MagicMock()
-            model.string.return_value = b'{"role":"assistant","content":"OK"}'
+            model.context_full.return_value = False
+            model.get_response_json.return_value = dict(role='assistant', content='OK')
             chat = Chat(model, mode, MagicMock(), b'media')
             chat.answer('first', lambda: None)
             chat.answer('again', lambda: None)
@@ -51,13 +51,14 @@ class Modes(unittest.TestCase):
             self.assertEqual([p['type'] for p in content], kinds)
             self.assertEqual(base64.b64decode(next(p['data'] for p in content if 'data' in p)), b'media')
             self.assertEqual(chat.history[2]['content'], 'again')
-            self.assertEqual(json.loads(model.call.call_args.args[1]), chat.history[:-1])
+            self.assertEqual(model.stream.call_args.args[0], chat.history[:-1])
 
     def test_tool_result_and_rollback(self):
         model, emit = MagicMock(), MagicMock()
         call = dict(id='a', type='function', function=dict(name=AC, arguments='{"temperature":20}'))
-        model.string.side_effect = [json.dumps(dict(role='assistant', tool_calls=[call])),
-                                    '{"role":"assistant","content":"OK"}']
+        model.context_full.return_value = False
+        model.get_response_json.side_effect = [dict(role='assistant', tool_calls=[call]),
+                                               dict(role='assistant', content='OK')]
         chat = Chat(model, 'tooluse', emit)
         chat.answer('20°C', lambda: None)
         emit.assert_any_call('temperature', 20)

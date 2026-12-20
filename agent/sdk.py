@@ -1,132 +1,61 @@
-"""Small Python binding to the ailia C SDK. Each handle belongs to its worker."""
+"""Per-worker models backed by the ailia Python packages."""
+from contextlib import closing
 import ctypes as C
-import json
-import os
-import sys
+from pathlib import Path
 import re
 import wave
-from pathlib import Path
 
+import ailia_llm
+import ailia_speech
+from ailia_voice import GPTSoVITSV2Pro
 import numpy as np
 
 from .models import VOICE, package, whisper_files
 
 ROOT = Path(__file__).resolve().parent.parent
-SDK = Path(os.environ.get('AILIA_SDK', ROOT / 'sdk')).resolve()
-EXT = {'win32': '.dll', 'darwin': '.dylib'}.get(sys.platform, '.so')
-if sys.platform == 'win32' and SDK.is_dir():
-    _dll_dir = os.add_dll_directory(str(SDK))
-
-
-def library(kind):
-    name = ('ailia_' if sys.platform == 'win32' else 'libailia_') + kind.lower() + EXT
-    path = SDK / name
-    return C.CDLL(str(path) if path.exists() else name)
-
-
-U = C.c_uint
-P = C.c_void_p
-CALLBACK = C.CFUNCTYPE(C.c_int, P, C.c_char_p)
-
-
-def encode(value):
-    return json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()
-
-
-class NativeError(RuntimeError):
-    def __init__(self, name, status, detail):
-        self.status = status
-        super().__init__(f'{name} ({status}) {detail}')
-
-
-class Handle:
-    def __init__(self, kind):
-        self.kind = kind
-        self.ptr = P()
-        self.lib = library(kind)
-        if kind != 'LLM':
-            self.bridge = C.CDLL(str(ROOT / 'agent' / ('bridge' + EXT)))
-        self.api = 'ailia' + kind
-        if kind == 'LLM':
-            self.check('ailiaLLMCreate', self.lib.ailiaLLMCreate(C.byref(self.ptr)))
-        else:
-            create = 'create_' + kind.lower()
-            self.check(create, getattr(self.bridge, create)(C.byref(self.ptr)))
-
-    def check(self, name, status):
-        if status:
-            detail = getattr(self.lib, self.api + 'GetErrorDetail')
-            detail.restype = C.c_char_p
-            message = detail(self.ptr) if self.ptr else None
-            raise NativeError(name, status, (message or b'').decode(errors='replace'))
-
-    def call(self, method, *args):
-        if sys.platform == 'win32' and method.endswith('FileA'):
-            method = method[:-1] + 'W'
-            args = tuple(os.fsdecode(a) if isinstance(a, bytes) else a for a in args)
-        name = self.api + method
-        self.check(name, getattr(self.lib, name)(self.ptr, *args))
-
-    def number(self, method, *args):
-        result = U()
-        self.call(method, C.byref(result), *args)
-        return result.value
-
-    def string(self, method, size_method=None):
-        n = self.number(size_method or method + 'Size')
-        if not n:
-            return b''
-        buf = C.create_string_buffer(n)
-        self.call(method, buf, n)
-        return buf.value
-
-    def close(self):
-        if self.ptr:
-            destroy = getattr(self.lib, self.api + 'Destroy')
-            destroy.restype = None
-            destroy(self.ptr)
-            self.ptr = P()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        self.close()
-
-
-def model_path(path):
-    if not path.is_file():
-        raise FileNotFoundError(f'モデルがありません: {path}')
-    return bytes(path.resolve())
 
 
 def switching(net, cfg, product):
     if getattr(cfg, product) == 'qnn' and cfg.switching:
-        net.call('SetQNNGraphSwitching', 1)
+        net.set_qnn_graph_switching(True)
 
 
-class Speech(Handle):
-    def __init__(self):
-        super().__init__('Speech')
+class Speech:
+    def __enter__(self):
+        self.model = ailia_speech.AiliaSpeechModel(num_thread=4)
+        return self
+
+    def __exit__(self, *_):
+        self.model = None
 
     def open(self, cfg, partial):
-        switching(self, cfg, 'speech')
+        switching(self.model, cfg, 'speech')
         if cfg.speech == 'cpu':
-            encoder, decoder = (model_path(Path(cfg.models) / f) for f in whisper_files(cfg.whisper)[:2])
+            encoder, decoder = (Path(cfg.models) / f for f in whisper_files(cfg.whisper)[:2])
         else:
-            encoder = decoder = model_path(package(cfg, 'speech'))
+            encoder, decoder = package(cfg, 'speech'), None
         typ = {'tiny': 0, 'base': 1, 'small': 2, 'medium': 3, 'large-v3': 5, 'large-v3-turbo': 5}[cfg.whisper]
-        self.call('OpenModelFileA', encoder, decoder, typ)
-        self.call('OpenVadFileA', model_path(Path(cfg.assets) / 'silero_vad_v6_2.onnx'), 0)
-        self.call('SetSilentThreshold', C.c_float(.5), C.c_float(.25), C.c_float(1))
+        self.model.open(encoder, decoder, typ, vad_path=Path(cfg.assets) / 'silero_vad_v6_2.onnx')
+        self.model.set_silent_threshold(.5, .25, 1)
         if cfg.language != 'auto':
             self.call('SetLanguage', cfg.language.encode())
-        self.callback = CALLBACK(lambda _, text: partial((text or b'').decode(errors='replace')))
-        self.call('SetIntermediateCallback', self.callback, None)
+        self.callback = ailia_speech.AILIA_SPEECH_USER_API_INTERMEDIATE_CALLBACK(
+            lambda _, text: partial((text or b'').decode(errors='replace')))
+        self.call('SetIntermediateCallback', self.callback, 0)
+
+    # The microphone loop needs to poll VAD before starting transcription.
+    def call(self, method, *args):
+        fn = getattr(ailia_speech.dll, 'ailiaSpeech' + method)
+        self.model._check(fn(self.model._instance, *args))
+
+    def number(self, method):
+        result = C.c_uint()
+        self.call(method, C.byref(result))
+        return result.value
 
     def push(self, samples, rate):
         x = np.ascontiguousarray(samples, dtype=np.float32)
-        self.call('PushInputData', P(x.ctypes.data), 1, x.size, rate)
+        self.call('PushInputData', x, 1, x.size, rate)
 
     def finish(self, check):
         self.call('FinalizeInputData')
@@ -135,41 +64,42 @@ class Speech(Handle):
             check()
             self.call('Transcribe')
             for i in range(self.number('GetTextCount')):
-                text = C.c_char_p()
-                self.check('GetText', self.bridge.speech_text(self.ptr, i, C.byref(text)))
-                parts.append((text.value or b'').decode())
+                text = ailia_speech.AILIASpeechText()
+                self.call('GetText', C.byref(text), ailia_speech.AILIA_SPEECH_TEXT_VERSION, i)
+                parts.append((text.text or b'').decode())
         if not self.number('Complete'):
             raise RuntimeError('Whisperの入力が未処理です')
         return ''.join(parts).strip()
 
 
-class Gemma(Handle):
-    def __init__(self):
-        super().__init__('LLM')
+class Gemma(ailia_llm.AiliaLLM):
+    def __enter__(self):
+        return self
 
-    def select_cpu(self):
-        count = U()
-        self.check('GetBackendCount', self.lib.ailiaLLMGetBackendCount(C.byref(count)))
-        for index in range(count.value):
-            name = C.c_char_p()
-            self.check('GetBackendName', self.lib.ailiaLLMGetBackendName(C.byref(name), index))
-            if name.value == b'CPU':
-                self.call('SetBackend', index)
-                return
-        raise RuntimeError('ailia LLM CPU backend unavailable')
+    def __exit__(self, *_):
+        self.close()
 
-    def open(self, cfg):
+    def load(self, cfg):
         if cfg.llm == 'cpu':
-            self.select_cpu()
+            for backend in self.get_backend_list():
+                if backend['backend_name'] == 'CPU':
+                    self.set_backend(backend['idx'])
+                    break
+            else:
+                raise RuntimeError('ailia LLM CPU backend unavailable')
         switching(self, cfg, 'llm')
-        self.call('OpenModelFileA', model_path(package(cfg, 'llm', 'mtp')), 8192 if cfg.llm == 'cpu' else 0)
+        self.open(str(package(cfg, 'llm', 'mtp')), 8192 if cfg.llm == 'cpu' else 0)
         if cfg.mtp:
-            self.call('OpenMtpModelFileA', model_path(package(cfg, 'llm', 'mtp-assistant')), 3)
+            self.open_mtp_model(str(package(cfg, 'llm', 'mtp-assistant')), 3)
         if cfg.mode in ('voiceagent', 'vlm', 'alm'):
-            self.call('OpenMultimodalProjectorFileA', model_path(package(cfg, 'llm', 'mmproj')))
-        temperature = .4 if cfg.mode in ('llm', 'vlm', 'alm') else 0
-        self.call('SetSamplingParams', 40, C.c_float(.9), C.c_float(temperature), 1234)
-        self.context = self.number('GetContextSize')
+            self.open_multimodal_projector(str(package(cfg, 'llm', 'mmproj')))
+        self.temperature = .4 if cfg.mode in ('llm', 'vlm', 'alm') else 0
+        size = C.c_uint()
+        self._check(ailia_llm.dll.ailiaLLMGetContextSize(self._instance, C.byref(size)))
+        self.context = size.value
+
+    def stream(self, messages):
+        return self.generate_json(messages, temp=self.temperature)
 
 
 def reading(text):
@@ -180,68 +110,54 @@ def reading(text):
     return re.sub('(?<=[ァ-ヿ]) +(?=[ァ-ヿ])', '', text), 2
 
 
-class Voice(Handle):
+class Voice(GPTSoVITSV2Pro):
     def __init__(self):
-        super().__init__('Voice')
+        super().__init__(env_id=0, num_thread=2)
 
-    def phones(self, text):
-        value, lang = reading(text)
-        self.call('GraphemeToPhoneme', value.encode(), lang)
-        return self.string('GetFeatures', 'GetFeatureLength')
-
-    def open(self, cfg):
-        host = Path(cfg.assets) / 'host'
-        encoder = model_path(host / 't2s_encoder.onnx')
-        dictionary = bytes((Path(cfg.assets) / 'dict').resolve())
-        user_dict = Path(cfg.assets) / 'user.dict'
+    def load(self, cfg):
+        assets = Path(cfg.assets)
+        encoder, ssl, sv = (assets / 'host' / f for f in ('t2s_encoder.onnx', 'cnhubert.onnx', 'sv.onnx'))
 
         def japanese(net):
+            user_dict = assets / 'user.dict'
             if user_dict.is_file():
-                net.call('SetUserDictionaryFileA', bytes(user_dict.resolve()), 0)
-            net.call('OpenDictionaryFileA', dictionary, 0)
+                net._set_user_dictionary(str(user_dict))
+            net.open_dictionary(assets / 'dict', 0)
 
         def reference(ref):
             japanese(ref)
             with wave.open(str(ROOT / 'reference_audio_captured_by_ax.wav')) as f:
                 x = np.frombuffer(f.readframes(f.getnframes()), '<i2').astype('f') / 32768
-                ref.call('SetReference', P(x.ctypes.data), x.nbytes, 1, f.getframerate(),
-                         ref.phones('水をマレーシアから買わなくてはならない。'))
+                ref.set_reference_audio('水をマレーシアから買わなくてはならない。', 2, x, f.getframerate())
 
-        ssl, sv = (model_path(host / f) for f in ('cnhubert.onnx', 'sv.onnx'))
         if cfg.voice == 'cpu':
-            first, next_step, vits = (model_path(Path(cfg.models) / f) for f in VOICE)
-            self.call('OpenGPTSoVITSV2ProModelFileA', encoder, first, next_step, ssl, vits, sv, None, None)
+            first, next_step, vits = (Path(cfg.models) / f for f in VOICE)
+            self.open(encoder, first, next_step, ssl, vits, sv)
             reference(self)
         else:
-            bundle = model_path(package(cfg, 'voice'))
-            with Voice() as ref:
+            bundle = package(cfg, 'voice')
+            with closing(Voice()) as ref:
                 switching(ref, cfg, 'voice')
-                ref.call('OpenGPTSoVITSV2ProModelFileA', encoder, None, None, ssl, bundle, sv, None, None)
+                ref.open(encoder, None, None, ssl, bundle, sv)
                 reference(ref)
-                data = C.create_string_buffer(ref.number('GetReferenceDataSize'))
-                ref.call('GetReferenceData', data, len(data))
+                data = ref.get_reference_data()
             switching(self, cfg, 'voice')
-            self.call('OpenGPTSoVITSV2ProModelFileA', encoder, bundle, None, None, None, None, None, None)
+            self.open(encoder, bundle, None, None, None, None)
             japanese(self)
-            self.call('SetReferenceData', data, len(data))
-        english = Path(cfg.assets) / 'g2p_en'
+            self.set_reference_data(data)
+        english = assets / 'g2p_en'
         if english.is_dir():
-            self.call('OpenDictionaryFileA', bytes(english.resolve()), 1)
+            self.open_dictionary(english, 1)
 
     def synthesize_query(self, text):
-        # Stabilize only the generated test stimulus. Replies retain SDK defaults.
-        self.call('SetSamplingParameters', C.c_float(1), 1, C.c_float(1), C.c_float(1.35))
+        self.set_sampling_parameters(1, 1, 1, 1.35)
         try:
             return self.synthesize(text)
         finally:
-            self.call('SetSamplingParameters', C.c_float(-1), -1, C.c_float(-1), C.c_float(-1))
+            self.set_sampling_parameters()
 
     def synthesize(self, text):
-        self.call('Inference', self.phones(text))
-        n, ch, rate = U(), U(), U()
-        self.call('GetWaveInfo', C.byref(n), C.byref(ch), C.byref(rate))
-        if not n.value or ch.value != 1:
-            raise RuntimeError('音声合成結果が空かモノラルではありません')
-        x = np.empty(n.value, dtype='f')
-        self.call('GetWave', P(x.ctypes.data), x.nbytes)
-        return x, rate.value
+        x, rate = self.synthesize_voice(*reading(text))
+        if x is None or not x.size:
+            raise RuntimeError('音声合成結果が空です')
+        return x, rate

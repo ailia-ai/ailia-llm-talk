@@ -1,3 +1,8 @@
+ailia>=1.7.0
+ailia-tokenizer>=1.7.0
+ailia-llm>=1.6.0
+ailia-speech>=1.7.0
+ailia-voice>=1.7.0
 numpy>=1.24
 Pillow>=9.1
 sounddevice>=0.4.6
