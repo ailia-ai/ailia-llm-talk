@@ -4,7 +4,7 @@ ailia LLM Talk は、AI と声で英会話を練習できるサンプルアプ�
 
 英会話のほか、日本語での対話、画像や音声についての質問、音声認識だけの実行にも対応しています。
 
-![Voice Agent の会話画面](docs/voice-agent.png)
+![Voice Agent でカフェの注文を英語で練習する画面](docs/voice-agent.png)
 
 ## 英会話を始める
 
