@@ -1,5 +1,6 @@
 """Shared model names for setup and inference."""
 from pathlib import Path
+import re
 import sys
 
 BACKENDS = ('cpu', 'neuron', 'qnn')
@@ -27,3 +28,27 @@ def gemma_files(size):
     return {'mtp': name + '-it-qat-Q4_0.gguf',
             'mtp-assistant': 'mtp-' + name + '-it-Q4_0.gguf',
             'mmproj': name + '-it-mmproj-BF16.gguf'}
+
+
+def package(cfg, product, suffix=''):
+    backend = getattr(cfg, product)
+    if backend == 'cpu':
+        # Speech and Voice use separate ONNX files instead of a single package.
+        if product != 'llm':
+            raise ValueError(f'{product} uses ONNX files on CPU')
+        return Path(cfg.models) / gemma_files(cfg.gemma)[suffix]
+    soc = cfg.qnn_soc if backend == 'qnn' else cfg.neuron_soc
+    if not re.fullmatch(r'[a-zA-Z0-9_-]+', soc):
+        raise ValueError(f'Invalid SoC: {soc}')
+    if product == 'voice':
+        stem = f'gpt_sovits_v2_pro_{soc}_int16'
+    elif product == 'speech':
+        stem = f'whisper-{cfg.whisper}-{soc}-int16'
+    else:
+        stem = f'gemma4-{cfg.gemma}-{soc}-int16-{suffix}'
+    path = Path(cfg.models) / f'{stem}.{backend}'
+    if backend == 'qnn' and product == 'llm' and not path.exists():
+        local = path.with_name(stem + '-v1.6.0.qnn')
+        if local.exists():
+            return local
+    return path

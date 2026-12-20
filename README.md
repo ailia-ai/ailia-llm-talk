@@ -93,25 +93,36 @@ python main.py --backend cpu --whisper tiny
 
 ## NPU を使う場合
 
-MediaTek Neuron または Qualcomm QNN に対応した環境では、SDK に対応するプラグインと端末のランタイムを用意し、対象 SoC 用に変換したモデルを `models` に配置します。辞書、補助モデル、サンプルは `python prepare_assets.py` で取得します。サンプルだけを追加する場合は `--samples-only` を指定します。
-
-Genio 520 の配置例です。
-
-```text
-models/
-  whisper-medium-mt8391-int16.neuron
-  gemma4-e2b-mt8391-int16-mtp.neuron
-  gemma4-e2b-mt8391-int16-mtp-assistant.neuron
-  gemma4-e2b-mt8391-int16-mmproj.neuron
-  gpt_sovits_v2_pro_mt8391_int16.neuron
-```
+SDK に対応するプラグインと端末のランタイムを用意します。デモを選んで「開始」を押すと、選択したモードに足りない NPU モデルと補助ファイルを自動でダウンロードします。画面を開いただけではダウンロードしません。初回はインターネット接続と数 GB の空き容量が必要です。
 
 ```sh
+# MediaTek Genio 520
 python main.py --backend neuron --neuron-soc mt8391
+
+# Qualcomm SM7635
 python main.py --backend qnn --qnn-soc sm7635
 ```
 
-QNN では上記の `mt8391` に対応する箇所が `sm7635`、拡張子が `.qnn` の QNN 用パッケージを使います。Gemma は末尾が `-v1.6.0.qnn` のファイルにも対応します。
+モデルは `models`、辞書やサンプルは `assets` に保存されます。次回からは保存済みのファイルを使います。同名の既存モデルは上書きしないため、旧版を更新する場合は別の保存先を `--models` で指定してください。
+
+### オフラインで使うための事前ダウンロード
+
+接続できる環境で次のいずれかを実行すると、6モード分をまとめて取得できます。標準構成は Whisper Medium、Gemma 4 E2B、GPT-SoVITS V2 Pro です。
+
+```sh
+python prepare_assets.py --neuron --neuron-soc mt8391
+python prepare_assets.py --neuron --neuron-soc mt6991
+python prepare_assets.py --qnn --qnn-soc sm7635
+```
+
+`--mode` を指定すると、そのモードで使うモデルだけを取得します。起動時に `--offline` を付けると、不足ファイルがあってもダウンロードしません。たとえば Genio 520 で音声認識だけを試す場合は次のように実行します。
+
+```sh
+python prepare_assets.py --neuron --mode speech2text --whisper tiny
+python main.py --backend neuron --mode speech2text --whisper tiny --offline
+```
+
+事前取得と起動で `--whisper`、`--gemma`、`--mtp` / `--no-mtp`、SoC、保存先を揃えてください。Neuron の既定値は `mt8391`、QNN は `sm7635` です。
 
 「詳細設定」で音声認識、テキスト生成、音声合成の実行先を個別に選べます。コマンドラインでは `--speech`、`--llm`、`--voice` が `--backend` より優先されます。MTP は E2B で有効、E4B で無効です。`--no-mtp` なら assistant は不要です。mmproj は Voice Agent、VLM、ALM で使います。QNN の E4B ではメモリ消費を抑えるため、応答の読み上げを無効にします。
 

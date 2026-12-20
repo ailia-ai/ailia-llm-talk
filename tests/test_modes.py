@@ -34,7 +34,7 @@ class Modes(unittest.TestCase):
                 args = ['--mode', mode, '--headless']
                 if mode == 'speech2text':
                     args += ['--input', str(Path(__file__).parents[1] / 'reference_audio_captured_by_ax.wav')]
-                Session(parse(args), MagicMock()).run()
+                Session(parse(['--offline', *args]), MagicMock()).run()
                 synth.assert_not_called()
                 self.assertEqual(speech.called, mode == 'speech2text')
                 self.assertEqual(gemma.called, mode != 'speech2text')

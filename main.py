@@ -28,6 +28,7 @@ def parse(argv=None):
     parser.add_argument('--source', help='Microphone name or device index')
     parser.add_argument('--camera', help='Camera index or Linux /dev/video path')
     parser.add_argument('--mute', action='store_true', help='Skip audio output, still synthesize')
+    parser.add_argument('--offline', action='store_true', help='Never download missing NPU models or assets')
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--start', action='store_true', help='Skip setup screen')
     cfg = parser.parse_args(argv)

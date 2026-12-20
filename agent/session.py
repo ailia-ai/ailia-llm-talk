@@ -10,6 +10,7 @@ from contextlib import closing, ExitStack
 import numpy as np
 from PIL import Image, ImageOps
 
+from .download import prepare_npu
 from .audio import Recorder, Stream, Synth
 from .playback import Playback
 from .dialogue import Cancelled, Dialogue, Phrases
@@ -244,7 +245,6 @@ class Session:
 
     def standalone(self):
         cfg = self.cfg
-        self.emit('state', '準備中')
         try:
             if cfg.mode == 'speech2text':
                 self.emit('progress', 'Whisper ' + cfg.whisper)
@@ -340,11 +340,13 @@ class Session:
                 raise
 
     def run(self):
+        self.emit('state', '準備中')
+        if not self.cfg.offline:
+            prepare_npu(self.cfg, lambda message: self.emit('progress', message), self.check)
         if self.cfg.mode != 'voiceagent':
             return self.standalone()
         with ExitStack() as stack:
             stack.callback(self.player.close)
-            self.emit('state', '準備中')
             if self.cfg.speak or self.cfg.query:
                 self.emit('progress', 'GPT-SoVITS V2 Pro')
                 self.synth = stack.enter_context(closing(Synth(self.cfg)))
