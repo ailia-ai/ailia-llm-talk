@@ -1,39 +1,70 @@
-﻿# ailia LLM Talk
+# ailia LLM Talk
 
-## about
+ailia LLM Talk は、AI と声で英会話を練習できるサンプルアプリです。マイクで話すと、ailia Speech が音声を文字に変換し、ailia LLM が返答を生成し、ailia Voice が読み上げます。モデルと辞書をダウンロードした後は、オフラインで会話できます。
 
-ailia LLM Talk is a sample application for conversing with AI entirely offline.
-It uses ailia AI Speech for voice recognition, ailia AI Voice for voice synthesis, and ailia LLM for text generation.
-Once the model is downloaded, it operates completely offline.
+英会話のほか、日本語での対話、画像や音声についての質問、音声認識だけの実行にも対応しています。
 
-## demo
+![Voice Agent でカフェの注文を英語で練習する画面](docs/voice-agent.png)
 
-By having conversations with AI, it serves as a demonstration of studying English.
+## 英会話を始める
 
-![demo](demo.png)
+1. `python main.py` で起動し、初期選択の **Voice Agent** を開きます。
+2. 「詳細設定」で「音声認識の言語」を「英語」にして「開始」を押します。
+3. マイクに向かって、たとえば “Let's practice ordering coffee. You are the barista.” と話しかけます。返事を聞いて、注文を続けてみてください。
 
-## supported environments
+画面右上の **English / 日本語** で表示言語を切り替えられます。初回表示は OS が日本語なら日本語、それ以外は英語です。表示言語と音声認識の言語は個別に設定できます。
 
-- windows 10 or macOS 13.3 abd later
-- Pythno 3.11 and later
+マイクを使わずに試すには「詳細設定」でテストを有効にし、質問を1行ずつ入力します。質問を合成音声に変換してから認識するので、マイク入力と同じように認識文と返答を確認できます。
 
-## setup
+## デモの選択
 
-### Windows
+| モード | 使い方 |
+|---|---|
+| Voice Agent | マイクで対話します。中央のボタンで発話を送信したり、応答を中断したりできます。 |
+| LLM | テキストで会話します。英文の添削や言い換えにも使えます。 |
+| VLM | サンプル画像、画像ファイル、カメラで撮った写真について質問します。 |
+| ALM | サンプル音声、WAV ファイル、マイク録音（最長15秒）について質問します。 |
+| Tool Use | 話し言葉でアプリ内のエアコンの設定温度を変更し、関数の実行結果を確認します。 |
+| Speech2Text | マイク入力や16ビット PCM WAV を文字起こしし、結果をテキストファイルに保存できます。 |
 
+LLM、VLM、ALM、Tool Use はプリセットをクリックするだけでも試せます。VLM と ALM では、同じ画像や音声について続けて質問できます。「新しい会話」で履歴を消去します。
+
+## セットアップ
+
+Tk を含む Python 3.11 以降と、有効な ailia ライセンスを用意してください。リポジトリ直下で次のコマンドを実行します。
+
+```sh
+python -m pip install -r requirements.txt
+python main.py
 ```
-pip3 install -r requirements.txt
+
+初回はインターネット接続と数 GB の空き容量が必要です。デモを開始すると、必要なモデルは `models` に、辞書やサンプルは `assets` にダウンロードされます。次回からは保存済みのファイルを使います。
+
+CPU で音声合成する場合、旧版の同名ファイルとの混在を避けるため、GPT-SoVITS V2 Pro のデコーダーと VITS は `models/gpt-sovits-v2-pro/` に保存します。更新後、このフォルダにモデルが揃っていない場合は、初回のみ `--offline` を外して起動してください。
+
+Linux でマイクとスピーカーを使うには PulseAudio または PipeWire の PulseAudio 互換機能が必要です。Debian での追加パッケージは次のとおりです。
+
+```sh
+sudo apt install python3-tk libpulse0 pulseaudio-utils fonts-noto-cjk
+# カメラを使う場合
+sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-base
 ```
 
-### macOS
+## NPU を使う場合
 
-```
-brew install portaudio
-pip3 install -r requirements.txt
+通常どおり `python main.py` で起動します。ailia Speech、ailia LLM、ailia Voice がそれぞれ取得した SoC 名に応じて、MediaTek では Neuron、Qualcomm では QNN のモデルを自動選択します。対応する SoC 名を取得できない製品は CPU で実行します。すべて CPU で実行する場合は `--backend cpu` を指定します。
+
+## コマンドラインで試す
+
+```sh
+python main.py --headless --language en --query "Please help me practice English."
+python main.py --mode llm --headless --query "How can I politely order coffee?"
+python main.py --mode vlm --input photo.jpg --headless --query "What do you see?"
+python main.py --mode alm --input audio.wav --headless --query "Summarize this recording."
+python main.py --mode tooluse --headless --query "エアコンを20度にして"
+python main.py --mode speech2text --input assets/demo.wav --language auto --headless
 ```
 
-## run
-
-```
-python3 main.py
-```
+- `--query` を繰り返すと同じ会話を続けられます。`--mute` は音声合成を行い、再生だけを省きます。
+- `--camera 0` で既定のカメラを指定できます。Linux では `--camera /dev/video0` も使用できます。ALM でマイク録音を使う場合は `--mic` を指定します。
+- `--models` と `--assets` でモデルと補助ファイルの場所を変更できます。その他のオプションは `python main.py --help` で確認できます。

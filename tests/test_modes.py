@@ -1,0 +1,194 @@
+import base64
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from agent.dialogue import Cancelled
+from agent.modes import Chat, MODES, AC
+from agent.sdk import Gemma
+from agent.session import Session
+from main import parse
+
+
+class Modes(unittest.TestCase):
+    def test_default_and_model_dependencies(self):
+        self.assertEqual(parse([]).mode, 'voiceagent')
+        for mode in MODES:
+            if mode == 'speech2text':
+                continue
+            model = MagicMock()
+            with self.subTest(mode=mode), patch('agent.sdk.ailia_llm.dll.ailiaLLMGetContextSize'):
+                Gemma.load(model, parse(['--backend', 'neuron', '--mode', mode, '--no-mtp']))
+                self.assertEqual(model.open_multimodal_projector.called, mode in ('voiceagent', 'vlm', 'alm'))
+                model.open_mtp_model.assert_not_called()
+
+    def test_standalone_sessions(self):
+        for mode in ('speech2text', 'llm', 'vlm', 'alm', 'tooluse'):
+            with self.subTest(mode=mode), patch('agent.session.Speech') as speech, \
+                    patch('agent.session.Gemma') as gemma, patch('agent.session.Synth') as synth, \
+                    patch('agent.session.Chat') as chat, patch.object(Session, 'read_media'):
+                args = ['--mode', mode, '--headless']
+                if mode == 'speech2text':
+                    args += ['--input', str(Path(__file__).parents[1] / 'reference_audio_captured_by_ax.wav')]
+                Session(parse(['--offline', *args]), MagicMock()).run()
+                synth.assert_not_called()
+                self.assertEqual(speech.called, mode == 'speech2text')
+                self.assertEqual(gemma.called, mode != 'speech2text')
+                self.assertEqual(chat.return_value.answer.called, mode != 'speech2text')
+
+    def test_media_order_and_followup(self):
+        for mode, kinds in [('vlm', ['image', 'text']), ('alm', ['text', 'audio'])]:
+            model = MagicMock()
+            model.context_full.return_value = False
+            model.get_response_json.return_value = dict(role='assistant', content='OK')
+            chat = Chat(model, mode, MagicMock(), b'media')
+            chat.answer('first', lambda: None)
+            chat.answer('again', lambda: None)
+            content = chat.history[0]['content']
+            self.assertEqual([p['type'] for p in content], kinds)
+            self.assertEqual(base64.b64decode(next(p['data'] for p in content if 'data' in p)), b'media')
+            self.assertEqual(chat.history[2]['content'], 'again')
+            self.assertEqual(model.stream.call_args.args[0], chat.history[:-1])
+
+    def test_tool_result_and_rollback(self):
+        model, emit = MagicMock(), MagicMock()
+        call = dict(id='a', type='function', function=dict(name=AC, arguments='{"temperature":20}'))
+        model.context_full.return_value = False
+        model.get_response_json.side_effect = [dict(role='assistant', tool_calls=[call]),
+                                               dict(role='assistant', content='OK')]
+        chat = Chat(model, 'tooluse', emit)
+        chat.answer('20°C', lambda: None)
+        emit.assert_any_call('temperature', 20)
+        self.assertEqual(chat.history[2]['tool_call_id'], 'a')
+        self.assertEqual(json.loads(chat.history[2]['content'])['temperature'], 20)
+        with self.assertRaises(Cancelled):
+            chat.answer('stop', MagicMock(side_effect=Cancelled))
+        self.assertEqual(len(chat.history), 4)
+
+
+@unittest.skipUnless(sys.platform in ('darwin', 'win32') or os.environ.get('DISPLAY'), 'requires a desktop')
+class ModeWindow(unittest.TestCase):
+    def test_button_colors(self):
+        from tkinter import ttk
+        from agent import theme
+        from agent.ui import Window
+        w = Window(parse([]))
+        self.addCleanup(w.root.destroy)
+        style = ttk.Style(w.root)
+
+        def check(button, bg, fg, *states):
+            self.assertIsInstance(button, (ttk.Button, ttk.Radiobutton))
+            for key, expected in [('background', bg), ('foreground', fg)]:
+                self.assertEqual(style.lookup(button['style'], key, states), expected)
+
+        check(w.details, theme.SURFACE, theme.TEXT)
+        check(w.details, theme.HOVER, theme.TEXT, 'active')
+        check(w.start_button, theme.ACCENT, theme.INK)
+        check(w.start_button, theme.FIELD, theme.DISABLED, 'disabled', 'active')
+        check(w.languages[w.language], theme.SELECTED, theme.ACCENT)
+        card = w.cards['voiceagent']
+        self.assertTrue(card.instate(['selected']))
+        check(card, theme.SELECTED, theme.TEXT, 'selected')
+        check(card, theme.SELECTED_HOVER, theme.TEXT, 'selected', 'pressed')
+        w.cards['llm'].invoke()
+        self.assertFalse(card.instate(['selected']))
+        check(card, theme.SURFACE, theme.TEXT)
+
+    def test_each_mode_can_open_and_return(self):
+        from agent.ui import Window
+        w = Window(parse([]))
+        self.addCleanup(w.root.destroy)
+        for mode in MODES:
+            w.cards[mode].invoke()
+            w.root.update()
+            self.assertFalse(w.hint.winfo_ismapped())
+            self.assertFalse(w.widgets['gemma'].winfo_ismapped())
+            w.details.invoke()
+            w.root.update()
+            self.assertEqual(bool(w.widgets['voice'].winfo_ismapped()), mode == 'voiceagent')
+            self.assertEqual(bool(w.widgets['whisper'].winfo_ismapped()), mode in ('voiceagent', 'speech2text'))
+            self.assertEqual(bool(w.widgets['gemma'].winfo_ismapped()), mode != 'speech2text')
+            with patch.object(w, 'run_session'):
+                w.start()
+                w.worker.join()
+            self.assertEqual(w.cfg.mode, mode)
+            w.root.update()
+            w.end()
+            self.assertIsNone(w.session)
+
+    def test_manual_recording_and_localized_examples(self):
+        from agent.ui import Window
+        w = Window(parse(['--mode', 'alm', '--mic']))
+        self.addCleanup(w.root.destroy)
+        w.set_language('en')
+        with patch.object(w, 'run_session'):
+            w.start()
+            w.worker.join()
+        panel = w.panel
+        panel.event('state', '入力準備')
+        self.assertEqual(panel.entry.get(), '')
+        self.assertTrue(all(b.instate(['disabled']) for b in panel.presets))
+        self.assertTrue(panel.play.instate(['disabled']))
+        panel.capture.invoke()
+        self.assertEqual(w.session.requests.get_nowait(), ('replace', None))
+        panel.event('state', '録音中')
+        panel.event('levels', [.03] * 12)
+        panel.event('remaining', 6.5)
+        self.assertIn('6.5', panel.status['text'])
+        panel.event('source', 'マイク')
+        panel.event('reset', None)
+        panel.event('state', '入力待ち')
+        self.assertEqual(panel.capture['text'], 'Record again')
+        self.assertTrue(panel.play.instate(['!disabled']))
+        w.end()
+
+    def test_camera_error_is_visible_only_when_needed(self):
+        from agent.ui import Window
+        w = Window(parse(['--mode', 'vlm']))
+        self.addCleanup(w.root.destroy)
+        w.sources['camera'].invoke()
+        w.start()
+        w.root.update()
+        self.assertTrue(w.hint.winfo_ismapped())
+        w.set_language('en')
+        self.assertEqual(w.hint['text'], 'Camera access is disabled.')
+        w.sources['sample'].invoke()
+        w.root.update()
+        self.assertFalse(w.hint.winfo_ismapped())
+
+    def test_one_click_presets_keep_drafts_and_prevent_double_submission(self):
+        from agent.ui import Window
+        from tkinter import ttk
+        from agent.presets import presets
+        from agent import theme
+        w = Window(parse([]))
+        self.addCleanup(w.root.destroy)
+        style = ttk.Style(w.root)
+        for mode in ('llm', 'vlm', 'alm', 'tooluse'):
+            for lang in ('ja', 'en'):
+                w.set_language(lang)
+                w.cards[mode].invoke()
+                with patch.object(w, 'run_session'):
+                    w.start()
+                    w.worker.join()
+                panel = w.panel
+                panel.event('state', '入力待ち')
+                self.assertTrue(panel.action.instate(['disabled']))
+                panel.entry.insert(0, 'draft')
+                self.assertTrue(panel.action.instate(['!disabled']))
+                self.assertEqual(len(panel.presets), 4)
+                for button, (caption, prompt) in zip(panel.presets, presets(mode, lang)):
+                    panel.event('state', '入力待ち')
+                    self.assertEqual(style.lookup(panel.action['style'], 'background'), theme.ACCENT)
+                    self.assertIn(caption, button['text'])
+                    button.invoke()
+                    button.invoke()
+                    self.assertEqual(w.session.requests.get_nowait(), prompt)
+                    self.assertTrue(w.session.requests.empty())
+                    self.assertEqual(panel.entry.get(), 'draft')
+                    panel.event('state', '考え中')
+                    self.assertEqual(style.lookup(panel.action['style'], 'background'), theme.STOP)
+                w.end()
