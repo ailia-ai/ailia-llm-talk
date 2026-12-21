@@ -81,6 +81,7 @@ class Window:
         self.root.geometry(f'620x{min(726, self.root.winfo_screenheight()-68)}')
         style = ttk.Style(self.root)
         style.theme_use('clam')
+        t.configure_buttons(style)
         style.configure('Vertical.TScrollbar', background=t.HOVER, troughcolor=t.BG,
                         bordercolor=t.BG, lightcolor=t.HOVER, darkcolor=t.HOVER,
                         arrowcolor=t.MUTED, arrowsize=12)
@@ -138,7 +139,7 @@ class Window:
             # Keep the compact layout on small screens and allow more touch space on large screens.
             padding = min(23, max(5, (event.height - 490) // 10))
             for card in self.cards.values():
-                card.configure(pady=padding)
+                card.configure(padding=(0, padding))
                 card.caption.pack_configure(pady=(0, padding + 2))
 
         outer.bind('<Configure>', resize)
@@ -152,8 +153,7 @@ class Window:
         switch = tk.Frame(frame, bg=t.FIELD, padx=2, pady=2)
         switch.grid(row=0, column=1, sticky='e', padx=6)
         for code, name in [('en', 'English'), ('ja', '日本語')]:
-            btn = tk.Button(switch, text=name, command=lambda lang=code: self.set_language(lang),
-                            **t.button())
+            btn = t.button(switch, text=name, command=lambda lang=code: self.set_language(lang))
             btn.pack(side='left')
             self.languages[code] = btn
 
@@ -180,7 +180,7 @@ class Window:
             frame.update_idletasks()
             outer.yview_moveto(1 if self.expanded else 0)
 
-        self.details = tk.Button(frame, command=toggle, **t.button())
+        self.details = t.button(frame, command=toggle)
         self.details.grid(row=5, column=0, columnspan=2, sticky='ew', padx=5, pady=8)
         cameras = sorted(str(p) for p in Path('/dev').glob('video[0-9]*')) if sys.platform == 'linux' else ['0']
         if self.cfg.camera and self.cfg.camera not in cameras:
@@ -241,11 +241,11 @@ class Window:
             radio.pack(side='left')
             self.sources[key] = radio
             self.captions[radio] = title
-        self.choose = tk.Button(frame, command=self.browse, **t.button())
+        self.choose = t.button(frame, command=self.browse)
         self.choose.grid(row=4, column=0, columnspan=2, sticky='ew', padx=6)
         self.rows = {i: frame.grid_slaves(row=i) for i in range(3, 18) if i != 5}
         self.last_mode = self.cfg.mode
-        self.start_button = tk.Button(root, text='開始', command=self.start, **t.button(t.PRIMARY))
+        self.start_button = t.button(root, text='開始', command=self.start, role=t.PRIMARY)
         self.start_button.pack(before=scroll, side='bottom', fill='x')
         self.captions[self.start_button] = '開始'
         self.set_language(self.language)
@@ -253,8 +253,7 @@ class Window:
     def set_language(self, code):
         self.language = code
         for lang, button in self.languages.items():
-            button.configure(**(t.CHOICE if lang == code else t.SECONDARY),
-                             highlightbackground=t.ACCENT if lang == code else t.BG)
+            button.configure(style=t.CHOICE if lang == code else t.SECONDARY)
         for widget, text in self.captions.items():
             widget.configure(text=translate(text, code))
         # Preserve selection by index; display labels are not SDK parameter values.
@@ -403,8 +402,8 @@ class Window:
         self.canvas = c = tk.Canvas(self.root, bg='black', highlightthickness=0)
         c.pack(fill='both', expand=True)
         if not self.cfg.query:
-            reset = tk.Button(c, text=translate('新しい会話', self.language),
-                              command=self.restart, **t.button())
+            reset = t.button(c, text=translate('新しい会話', self.language),
+                              command=self.restart)
             reset.place(x=20, rely=1, y=-56, anchor='w')
         self.shape = c.create_image(0, 0)
         self.status = c.create_text(0, 0, fill=t.STATUS, font=t.CONTROL)

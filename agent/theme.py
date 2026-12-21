@@ -1,4 +1,6 @@
 """Shared visual roles for the Tk demo screens."""
+from tkinter import ttk
+
 BG = '#101013'
 TEXT = '#f5f5f6'
 MUTED = '#b8b8c1'
@@ -23,20 +25,41 @@ NOTE = ('sans', -13)
 CODE = ('monospace', -13)
 
 # Solid accent is the next action. A tinted surface marks a persistent choice.
-SECONDARY = dict(bg=SURFACE, fg=TEXT, activebackground=HOVER, activeforeground=TEXT, font=CONTROL)
-PRIMARY = dict(bg=ACCENT, fg=INK, activebackground='#afe5ff', activeforeground=INK, font=HEADING)
-INTERRUPT = dict(PRIMARY, bg=STOP, activebackground='#ffccb9')
-CHOICE = dict(SECONDARY, bg=SELECTED, fg=ACCENT, activebackground=SELECTED_HOVER, activeforeground=ACCENT)
-PRESET = dict(SECONDARY, fg=ACCENT, activeforeground=ACCENT)
-UNAVAILABLE = dict(SECONDARY, bg=FIELD, disabledforeground=DISABLED)
+SECONDARY = 'Secondary.TButton'
+PRIMARY = 'Primary.TButton'
+INTERRUPT = 'Interrupt.TButton'
+CHOICE = 'Choice.TButton'
+PRESET = 'Preset.TButton'
+CARD = 'Card.TButton'
 
 
-def button(role=SECONDARY):
-    return dict(role, relief='flat', bd=0, highlightthickness=1, highlightcolor=TEXT,
-                highlightbackground=BG, cursor='hand2', padx=9, pady=9)
+def configure_buttons(style):
+    # Aqua draws classic Tk buttons with a native background even with bg set.
+    # Use the same clam elements for push buttons and indicatorless mode cards.
+    for name, bg, fg, hover, font in [
+        (SECONDARY, SURFACE, TEXT, HOVER, CONTROL),
+        (PRIMARY, ACCENT, INK, '#afe5ff', HEADING),
+        (INTERRUPT, STOP, INK, '#ffccb9', HEADING),
+        (CHOICE, SELECTED, ACCENT, SELECTED_HOVER, CONTROL),
+        (PRESET, SURFACE, ACCENT, HOVER, CONTROL),
+        (CARD, SURFACE, TEXT, HOVER, HEADING),
+    ]:
+        style.configure(name, font=font, width=0, padding=8, relief='flat',
+                        background=bg, foreground=fg, focuscolor=fg)
+        colors = [('disabled', FIELD)]
+        if name == CARD:
+            colors += [('selected', 'pressed', SELECTED_HOVER),
+                       ('selected', 'active', SELECTED_HOVER), ('selected', SELECTED)]
+        colors += [('pressed', hover), ('active', hover), ('!disabled', bg)]
+        style.map(name, background=colors, lightcolor=colors, darkcolor=colors,
+                  bordercolor=[('!disabled', ACCENT)] if name == CHOICE else colors,
+                  foreground=[('disabled', DISABLED), ('!disabled', fg)])
+
+
+def button(parent, role=SECONDARY, **kwargs):
+    return ttk.Button(parent, style=role, cursor='hand2', **kwargs)
 
 
 def set_button(widget, role, enabled=True):
-    style = role if enabled else dict(UNAVAILABLE, font=role['font'])
-    widget.configure(**style, state='normal' if enabled else 'disabled',
+    widget.configure(style=role, state='normal' if enabled else 'disabled',
                      cursor='hand2' if enabled else 'arrow')

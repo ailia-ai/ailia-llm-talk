@@ -71,6 +71,32 @@ class Modes(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform in ('darwin', 'win32') or os.environ.get('DISPLAY'), 'requires a desktop')
 class ModeWindow(unittest.TestCase):
+    def test_button_colors(self):
+        from tkinter import ttk
+        from agent import theme
+        from agent.ui import Window
+        w = Window(parse([]))
+        self.addCleanup(w.root.destroy)
+        style = ttk.Style(w.root)
+
+        def check(button, bg, fg, *states):
+            self.assertIsInstance(button, (ttk.Button, ttk.Radiobutton))
+            for key, expected in [('background', bg), ('foreground', fg)]:
+                self.assertEqual(style.lookup(button['style'], key, states), expected)
+
+        check(w.details, theme.SURFACE, theme.TEXT)
+        check(w.details, theme.HOVER, theme.TEXT, 'active')
+        check(w.start_button, theme.ACCENT, theme.INK)
+        check(w.start_button, theme.FIELD, theme.DISABLED, 'disabled', 'active')
+        check(w.languages[w.language], theme.SELECTED, theme.ACCENT)
+        card = w.cards['voiceagent']
+        self.assertTrue(card.instate(['selected']))
+        check(card, theme.SELECTED, theme.TEXT, 'selected')
+        check(card, theme.SELECTED_HOVER, theme.TEXT, 'selected', 'pressed')
+        w.cards['llm'].invoke()
+        self.assertFalse(card.instate(['selected']))
+        check(card, theme.SURFACE, theme.TEXT)
+
     def test_each_mode_can_open_and_return(self):
         from agent.ui import Window
         w = Window(parse([]))
@@ -104,8 +130,8 @@ class ModeWindow(unittest.TestCase):
         panel = w.panel
         panel.event('state', '入力準備')
         self.assertEqual(panel.entry.get(), '')
-        self.assertTrue(all(b['state'] == 'disabled' for b in panel.presets))
-        self.assertEqual(panel.play['state'], 'disabled')
+        self.assertTrue(all(b.instate(['disabled']) for b in panel.presets))
+        self.assertTrue(panel.play.instate(['disabled']))
         panel.capture.invoke()
         self.assertEqual(w.session.requests.get_nowait(), ('replace', None))
         panel.event('state', '録音中')
@@ -116,7 +142,7 @@ class ModeWindow(unittest.TestCase):
         panel.event('reset', None)
         panel.event('state', '入力待ち')
         self.assertEqual(panel.capture['text'], 'Record again')
-        self.assertEqual(panel.play['state'], 'normal')
+        self.assertTrue(panel.play.instate(['!disabled']))
         w.end()
 
     def test_camera_error_is_visible_only_when_needed(self):
@@ -135,10 +161,12 @@ class ModeWindow(unittest.TestCase):
 
     def test_one_click_presets_keep_drafts_and_prevent_double_submission(self):
         from agent.ui import Window
+        from tkinter import ttk
         from agent.presets import presets
         from agent import theme
         w = Window(parse([]))
         self.addCleanup(w.root.destroy)
+        style = ttk.Style(w.root)
         for mode in ('llm', 'vlm', 'alm', 'tooluse'):
             for lang in ('ja', 'en'):
                 w.set_language(lang)
@@ -148,13 +176,13 @@ class ModeWindow(unittest.TestCase):
                     w.worker.join()
                 panel = w.panel
                 panel.event('state', '入力待ち')
-                self.assertEqual(panel.action['state'], 'disabled')
+                self.assertTrue(panel.action.instate(['disabled']))
                 panel.entry.insert(0, 'draft')
-                self.assertEqual(panel.action['state'], 'normal')
+                self.assertTrue(panel.action.instate(['!disabled']))
                 self.assertEqual(len(panel.presets), 4)
                 for button, (caption, prompt) in zip(panel.presets, presets(mode, lang)):
                     panel.event('state', '入力待ち')
-                    self.assertEqual(panel.action['bg'], theme.ACCENT)
+                    self.assertEqual(style.lookup(panel.action['style'], 'background'), theme.ACCENT)
                     self.assertIn(caption, button['text'])
                     button.invoke()
                     button.invoke()
@@ -162,5 +190,5 @@ class ModeWindow(unittest.TestCase):
                     self.assertTrue(w.session.requests.empty())
                     self.assertEqual(panel.entry.get(), 'draft')
                     panel.event('state', '考え中')
-                    self.assertEqual(panel.action['bg'], theme.STOP)
+                    self.assertEqual(style.lookup(panel.action['style'], 'background'), theme.STOP)
                 w.end()

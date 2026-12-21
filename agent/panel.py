@@ -21,7 +21,7 @@ class Panel:
         root.pack(expand=True, fill='both')
         top = tk.Frame(root, bg=BG)
         top.pack(fill='x')
-        tk.Button(top, text='‹  ' + self.tr('設定'), command=window.end, **t.button()).pack(side='left')
+        t.button(top, text='‹  ' + self.tr('設定'), command=window.end).pack(side='left')
         tk.Label(top, text=MODES[self.mode], font=t.TITLE, bg=BG,
                  fg=FG).pack(side='left', padx=12)
         self.status = tk.Label(top, text=self.tr('準備中'), font=t.CONTROL, bg=BG, fg=t.STATUS)
@@ -69,7 +69,7 @@ class Panel:
             self.info.configure(text=f'Gemma 4 {cfg.gemma.upper()}  ·  {cfg.llm.upper()}')
         bottom = tk.Frame(root, bg=BG)
         bottom.pack(side='bottom', fill='x', pady=(12, 0))
-        self.action = tk.Button(bottom, text=self.tr('送信'), command=self.submit, **t.button(t.PRIMARY))
+        self.action = t.button(bottom, text=self.tr('送信'), command=self.submit, role=t.PRIMARY)
         t.set_button(self.action, t.PRIMARY, False)
         self.action.pack(side='right', padx=(10, 0))
         self.presets = []
@@ -85,8 +85,8 @@ class Panel:
             self.examples.pack(side='bottom', fill='x')
             self.examples.columnconfigure((0, 1), weight=1, uniform='preset')
             for index, (caption, prompt) in enumerate(options):
-                button = tk.Button(self.examples, text=caption + '  →',
-                                   command=lambda p=prompt: self.run_preset(p), **t.button(t.PRESET))
+                button = t.button(self.examples, text=caption + '  →',
+                                   command=lambda p=prompt: self.run_preset(p), role=t.PRESET)
                 button.grid(row=index//2, column=index%2, sticky='ew', padx=2, pady=2)
                 t.set_button(button, t.PRESET, False)
                 self.presets.append(button)
@@ -123,7 +123,7 @@ class Panel:
                 c.create_line(x+dx, 73, x+dx, 87, fill=t.STATUS, arrow='last')
 
     def button(self, title, command, always=False):
-        button = tk.Button(self.toolbar, text=self.tr(title), command=command, **t.button())
+        button = t.button(self.toolbar, text=self.tr(title), command=command)
         button.pack(side='left', padx=2)
         if not always:
             self.controls.append(button)

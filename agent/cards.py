@@ -1,6 +1,7 @@
 """Mode selector with scalable line icons, independent of installed emoji fonts."""
 import io
 import tkinter as tk
+from tkinter import ttk
 from PIL import Image, ImageDraw
 from .modes import MODES
 from . import theme as t
@@ -55,11 +56,8 @@ def selector(parent, value, sync):
     for i, mode in enumerate(MODES):
         tile = tk.Frame(grid, highlightthickness=2)
         tile.grid(row=i//2, column=i%2, sticky='ew', padx=5, pady=5)
-        card = tk.Radiobutton(tile, variable=value, value=mode, command=sync,
-                              indicatoron=False, compound='top', relief='flat', offrelief='flat',
-                              font=t.HEADING, cursor='hand2', pady=5, padx=0, text=MODES[mode],
-                              selectcolor=t.SELECTED, highlightthickness=1,
-                              highlightcolor=t.TEXT, bd=0)
+        card = ttk.Radiobutton(tile, variable=value, value=mode, command=sync, style=t.CARD,
+                               compound='top', cursor='hand2', padding=(0, 5), text=MODES[mode])
         card.icons = [icon(mode, color) for color in (t.MUTED, t.ACCENT)]
         card.pack(fill='x')
         card.caption = tk.Label(tile, font=t.NOTE, cursor='hand2')
@@ -75,7 +73,6 @@ def render(cards, selected, language):
         active = mode == selected
         bg = t.SELECTED if active else t.SURFACE
         card.master.configure(bg=bg, highlightbackground=t.ACCENT if active else bg)
-        card.configure(image=card.icons[active], bg=bg, fg=t.TEXT, highlightbackground=bg,
-                       activebackground=t.SELECTED_HOVER if active else t.HOVER, activeforeground=t.TEXT)
+        card.configure(image=card.icons[active])
         card.caption.configure(text=translate(CAPTIONS[mode], language), bg=bg,
                                fg=t.ACCENT if active else t.MUTED)
