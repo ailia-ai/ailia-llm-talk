@@ -8,10 +8,49 @@ from agent.audio import microphone
 from agent.models import package, gemma_files, whisper_files
 from agent.playback import Playback
 from agent.sdk import Gemma, Speech
-from main import parse
+from main import parse, raise_fd_limit
 
 
 class DesktopTests(unittest.TestCase):
+    def test_linux_fd_limit(self):
+        limit = MagicMock(RLIM_INFINITY=-1)
+        with patch.object(sys, 'platform', 'linux'), patch.dict(sys.modules, resource=limit):
+            for soft, hard, target in [(1024, 524288, 4096), (512, 2048, 2048), (1024, -1, 4096),
+                                       (1024, 1024, None), (4096, 8192, None), (8192, -1, None), (-1, -1, None)]:
+                with self.subTest(soft=soft, hard=hard):
+                    limit.getrlimit.return_value = soft, hard
+                    limit.setrlimit.reset_mock()
+                    raise_fd_limit()
+                    if target is None:
+                        limit.setrlimit.assert_not_called()
+                    else:
+                        limit.setrlimit.assert_called_once_with(limit.RLIMIT_NOFILE, (target, hard))
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux microphone pipe')
+    def test_microphone_high_fd(self):
+        import fcntl
+        import os
+        import resource
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, hard))
+        raise_fd_limit()
+        if resource.getrlimit(resource.RLIMIT_NOFILE)[0] in range(1025):
+            self.skipTest('Hard limit too low for a high descriptor')
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, 'rb') as reader, os.fdopen(write_fd, 'wb') as writer:
+            high_fd = fcntl.fcntl(reader, fcntl.F_DUPFD_CLOEXEC, 1024)
+            with os.fdopen(high_fd, 'rb', buffering=0) as pipe, patch('agent.audio.subprocess.Popen') as popen:
+                popen.return_value.__enter__.return_value.stdout = pipe
+                samples = np.array([.25, -.5], dtype='<f4')
+                writer.write(samples.tobytes())
+                writer.flush()
+                frames = microphone('test', lambda: None)
+                try:
+                    np.testing.assert_array_equal(next(frames), samples)
+                finally:
+                    frames.close()
+
     @patch('agent.models.GPTSoVITSV2Pro.get_model_name', return_value='MT6991')
     @patch('agent.models.AiliaLLM.get_model_name', return_value='sm8550')
     @patch('agent.models.AiliaSpeechModel.get_model_name', side_effect=RuntimeError('unavailable'))

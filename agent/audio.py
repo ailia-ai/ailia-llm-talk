@@ -41,10 +41,13 @@ def microphone(source, check):
             raise RuntimeError('マイクがありません。USBマイクを接続するかテスト入力を選んでください。')
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, bufsize=0) as proc:
         try:
+            # Neuron can leave the microphone pipe above select()'s FD_SETSIZE.
+            poller = select.poll()
+            poller.register(proc.stdout, select.POLLIN)
             data = b''
             while True:
                 check()
-                if not select.select([proc.stdout], [], [], .05)[0]:
+                if not poller.poll(50):
                     continue
                 chunk = proc.stdout.read(3200)
                 if not chunk:

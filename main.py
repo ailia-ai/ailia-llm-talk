@@ -1,7 +1,23 @@
 """ailia LLM Talk — offline voice and multimodal chat."""
 import argparse
+import sys
 
 from agent.models import BACKENDS, configure_backends
+
+
+def raise_fd_limit():
+    """Allow room for the DMA buffers held by concurrent Neuron models."""
+    if sys.platform != 'linux':
+        return
+    import resource
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    target = 4096 if hard == resource.RLIM_INFINITY else min(4096, hard)
+    if soft != resource.RLIM_INFINITY and soft < target:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+        except (OSError, ValueError) as exc:
+            print(f'Could not raise open file limit from {soft} to {target}: {exc}', file=sys.stderr)
 
 
 def parse(argv=None):
@@ -51,6 +67,7 @@ def parse(argv=None):
 
 
 if __name__ == '__main__':
+    raise_fd_limit()
     cfg = parse()
     if cfg.headless:
         from agent.session import Session
