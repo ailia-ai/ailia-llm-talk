@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from agent.download import fetch, prepare_models
+from agent.sdk import Voice
 from agent.session import Session
 from main import parse
 
@@ -50,7 +51,22 @@ class DownloadTests(unittest.TestCase):
                          ['whisper/qnn/v1.6.0/whisper-tiny-sm7635-int16.qnn'])
         self.assertEqual(self.urls('--backend', 'cpu', '--mode', 'llm', '--no-mtp'),
                          ['gemma/gemma-4-E2B-it-qat-Q4_0.gguf'])
-        self.assertIn('gpt-sovits-v2-pro/vits.onnx', self.urls('--backend', 'cpu'))
+
+    def test_cpu_voice_ignores_legacy_models(self):
+        cfg = self.config('--backend', 'cpu')
+        names = ['t2s_fsdec.onnx', 't2s_sdec.opt.onnx', 'vits.onnx']
+        for name in names:
+            (self.root / name).write_bytes(b'legacy')
+        with patch('agent.download.fetch') as download:
+            prepare_models(cfg)
+        expected = [self.root / 'gpt-sovits-v2-pro' / name for name in names]
+        self.assertEqual([(call.args[0].split('ailia-models/')[-1], call.args[1])
+                          for call in download.call_args_list if call.args[1].name in names],
+                         [(f'gpt-sovits-v2-pro/{path.name}', path) for path in expected])
+        voice = Mock()
+        Voice.load(voice, cfg)
+        _, first, next_step, _, vits, _ = voice.open.call_args.args
+        self.assertEqual([first, next_step, vits], expected)
 
     def test_local_qnn_files_and_offline(self):
         (self.root / 'gemma4-e2b-sm7635-int16-mtp-v1.6.0.qnn').write_bytes(b'cached')

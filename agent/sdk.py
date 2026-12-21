@@ -10,7 +10,7 @@ import ailia_speech
 from ailia_voice import GPTSoVITSV2Pro
 import numpy as np
 
-from .models import VOICE, package, whisper_files
+from .models import package, voice_files, whisper_files
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -131,7 +131,7 @@ class Voice(GPTSoVITSV2Pro):
                 ref.set_reference_audio('水をマレーシアから買わなくてはならない。', 2, x, f.getframerate())
 
         if cfg.voice == 'cpu':
-            first, next_step, vits = (Path(cfg.models) / f for f in VOICE)
+            first, next_step, vits = voice_files(cfg)
             self.open(encoder, first, next_step, ssl, vits, sv)
             reference(self)
         else:

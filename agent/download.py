@@ -4,12 +4,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .models import VOICE, package, whisper_files
+from .models import VOICE_DIR, package, voice_files, whisper_files
 
 BASE = 'https://storage.googleapis.com/ailia-models/'
 GROUPS = [
     ('silero-vad', '', 'silero_vad_v6_2.onnx'),
-    ('gpt-sovits-v2-pro', 'host', 't2s_encoder.onnx cnhubert.onnx sv.onnx'),
+    (VOICE_DIR, 'host', 't2s_encoder.onnx cnhubert.onnx sv.onnx'),
     ('gpt-sovits-v3', '', 'user.dict'),
     ('open_jtalk/open_jtalk_dic_utf_8-1.11', 'dict',
      'char.bin COPYING left-id.def matrix.bin pos-id.def rewrite.def right-id.def sys.dic unk.dic'),
@@ -21,7 +21,7 @@ SAMPLES = ('https://raw.githubusercontent.com/ailia-ai/ailia-models-kotlin/'
            'c38be5fcccb4bae8e42d6da4376976e20cf158c8/app/src/main/res/raw/')
 
 MODEL_PATHS = {
-    'cpu': {'speech': 'whisper', 'llm': 'gemma', 'voice': 'gpt-sovits-v2-pro'},
+    'cpu': {'speech': 'whisper', 'llm': 'gemma', 'voice': VOICE_DIR},
     'neuron': {'speech': 'whisper/neuron_adapter/v1.7.0', 'llm': 'gemma/neuron_adapter/v1.6.0',
                'voice': 'gpt-sovits-v2-pro/neuron_adapter/v1.7.0'},
     'qnn': {'speech': 'whisper/qnn/v1.6.0', 'llm': 'gemma/qnn/v1.6.0',
@@ -92,8 +92,10 @@ def prepare_models(cfg, progress=print, check=lambda: None):
         backend = getattr(cfg, product)
         folder = BASE + MODEL_PATHS[backend][product] + '/'
         if backend == 'cpu' and product != 'llm':
-            for name in whisper_files(cfg.whisper) if product == 'speech' else VOICE:
-                fetch(folder + name, Path(cfg.models) / name, progress, check)
+            paths = (voice_files(cfg) if product == 'voice' else
+                     [Path(cfg.models) / name for name in whisper_files(cfg.whisper)])
+            for path in paths:
+                fetch(folder + path.name, path, progress, check)
             continue
         suffixes = ['']
         if product == 'llm':

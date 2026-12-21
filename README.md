@@ -40,6 +40,8 @@ python main.py
 
 初回はインターネット接続と数 GB の空き容量が必要です。デモを開始すると、必要なモデルは `models` に、辞書やサンプルは `assets` にダウンロードされます。次回からは保存済みのファイルを使います。
 
+CPU で音声合成する場合、旧版の同名ファイルとの混在を避けるため、GPT-SoVITS V2 Pro のデコーダーと VITS は `models/gpt-sovits-v2-pro/` に保存します。更新後、このフォルダにモデルが揃っていない場合は、初回のみ `--offline` を外して起動してください。
+
 Linux でマイクとスピーカーを使うには PulseAudio または PipeWire の PulseAudio 互換機能が必要です。Debian での追加パッケージは次のとおりです。
 
 ```sh

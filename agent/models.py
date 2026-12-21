@@ -6,7 +6,13 @@ from ailia_speech import AiliaSpeechModel
 from ailia_voice import GPTSoVITSV2Pro
 
 BACKENDS = ('cpu', 'neuron', 'qnn')
-VOICE = ('t2s_fsdec.onnx', 't2s_sdec.opt.onnx', 'vits.onnx')
+VOICE_DIR = 'gpt-sovits-v2-pro'
+
+
+def voice_files(cfg):
+    # Older GPT-SoVITS models use the same filenames with incompatible inputs.
+    root = Path(cfg.models) / VOICE_DIR
+    return [root / name for name in ('t2s_fsdec.onnx', 't2s_sdec.opt.onnx', 'vits.onnx')]
 
 
 def configure_backends(cfg):
