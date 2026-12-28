@@ -28,6 +28,30 @@ class LocaleTests(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform in ('darwin', 'win32') or os.environ.get('DISPLAY'), 'requires a desktop')
 class WindowTests(unittest.TestCase):
+    def test_recognition_follows_ui_without_override(self):
+        from agent.ui import Window
+        from main import parse
+        with patch('agent.ui.system_language', return_value='en'):
+            w = Window(parse([]))
+        self.addCleanup(w.root.destroy)
+        self.assertEqual(w.values['language'].get(), 'Auto-detect')
+        w.set_language('ja')
+        self.assertEqual(w.values['language'].get(), '日本語')
+        w.set_language('en')
+        with patch.object(w, 'run_session'):
+            w.start_button.invoke()
+            w.worker.join()
+        self.assertEqual(w.cfg.language, 'auto')
+        w.end()
+
+    def test_explicit_recognition_language(self):
+        from agent.ui import Window
+        from main import parse
+        w = Window(parse(['--language', 'en']))
+        self.addCleanup(w.root.destroy)
+        w.set_language('ja')
+        self.assertEqual(w.values['language'].get(), '英語')
+
     def test_toggle_does_not_change_input_or_recognition(self):
         from agent.ui import Window
         from main import parse
@@ -38,10 +62,12 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(w.start_button['text'], '開始')
         w.queries.insert('end', 'です')
         w.localized_menus['language'][0].current(2)
+        w.widgets['language'].event_generate('<<ComboboxSelected>>')
         self.assertEqual(w.values['language'].get(), '英語')
         w.set_language('en')
         self.assertEqual(w.values['language'].get(), 'English')
         w.localized_menus['language'][0].current(1)
+        w.widgets['language'].event_generate('<<ComboboxSelected>>')
         w.values['whisper'].set('large-v3-turbo')
         for language in ('en', 'ja', 'en'):
             w.languages[language].invoke()

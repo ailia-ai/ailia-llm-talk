@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw
 from .i18n import system_language, translate
 from .models import BACKENDS
 from .session import Session
+from .devices import devices
 from .modes import MODES, SAMPLES
 from .panel import Panel
 from . import cards, theme as t
@@ -76,6 +77,7 @@ class Window:
     def __init__(self, cfg):
         self.cfg = cfg
         self.language = system_language()
+        self.recognition = cfg.language if cfg.language_explicit else None
         self.root = tk.Tk(className='AiliaLLMTalk')
         icon = Path(__file__).resolve().parents[1] / 'images' / 'ailia.jpg'
         if icon.is_file():
@@ -141,7 +143,7 @@ class Window:
         def resize(event):
             outer.itemconfigure(area, width=event.width)
             # Keep the compact layout on small screens and allow more touch space on large screens.
-            padding = min(23, max(5, (event.height - 490) // 10))
+            padding = min(23, max(5, (event.height - 600) // 10))
             for card in self.cards.values():
                 card.configure(padding=(0, padding))
                 card.caption.pack_configure(pady=(0, padding + 2))
@@ -184,8 +186,23 @@ class Window:
             frame.update_idletasks()
             outer.yview_moveto(1 if self.expanded else 0)
 
-        self.details = t.button(frame, command=toggle)
-        self.details.grid(row=5, column=0, columnspan=2, sticky='ew', padx=5, pady=8)
+        controls = tk.Frame(frame, bg=t.BG)
+        controls.grid(row=5, column=0, columnspan=2, sticky='ew')
+        self.audio_row = tk.Frame(controls, bg=t.BG)
+        self.audio_row.pack(fill='x', pady=(6, 0))
+        self.audio_row.columnconfigure((0, 1), weight=1, uniform='audio')
+        self.routes = {}
+        for col, (key, caption) in enumerate([('source', 'マイク'), ('sink', 'スピーカー')]):
+            group = tk.Frame(self.audio_row, bg=t.BG)
+            group.grid(row=0, column=col, sticky='ew', padx=5)
+            title = tk.Label(group, bg=t.BG, fg=t.MUTED, font=t.CONTROL)
+            title.pack(anchor='w', pady=(0, 3))
+            self.captions[title] = caption
+            menu = self.widgets[key] = ttk.Combobox(group, width=1, font=t.CONTROL, state='readonly',
+                                                     postcommand=lambda k=key: self.refresh_audio(k))
+            menu.pack(fill='x')
+        self.details = t.button(controls, command=toggle)
+        self.details.pack(fill='x', padx=5, pady=8)
         cameras = sorted(str(p) for p in Path('/dev').glob('video[0-9]*')) if sys.platform == 'linux' else ['0']
         if self.cfg.camera and self.cfg.camera not in cameras:
             cameras.append(self.cfg.camera)
@@ -249,10 +266,28 @@ class Window:
         self.choose.grid(row=4, column=0, columnspan=2, sticky='ew', padx=6)
         self.rows = {i: frame.grid_slaves(row=i) for i in range(3, 18) if i != 5}
         self.last_mode = self.cfg.mode
-        self.start_button = t.button(root, text='開始', command=self.start, role=t.PRIMARY)
-        self.start_button.pack(before=scroll, side='bottom', fill='x')
+        self.start_button = t.button(frame, text='開始', command=self.start, role=t.PRIMARY,
+                                     width=20, padding=(12, 12))
+        self.start_button.grid(row=18, column=0, columnspan=2, pady=(10, 4))
         self.captions[self.start_button] = '開始'
+        self.widgets['language'].bind('<<ComboboxSelected>>', self.select_recognition, add='+')
         self.set_language(self.language)
+
+    def select_recognition(self, _):
+        menu, choices, _ = self.localized_menus['language']
+        self.recognition = choices[menu.current()]
+
+    def refresh_audio(self, key):
+        menu = self.widgets[key]
+        current = self.routes[key][menu.current()] if key in self.routes else getattr(self.cfg, key)
+        options = {None: translate('システム既定', self.language), **devices(key)}
+        if current and current not in options and key not in self.routes:
+            options[current] = current  # Preserve explicit command-line devices.
+        self.routes[key] = list(options)
+        names = list(options.values())
+        menu.configure(values=[name if names.count(name) == 1 else f'{name} ({i})'
+                               for i, name in enumerate(names)])
+        menu.current(self.routes[key].index(current) if current in options else 0)
 
     def set_language(self, code):
         self.language = code
@@ -260,6 +295,8 @@ class Window:
             button.configure(style=t.CHOICE if lang == code else t.SECONDARY)
         for widget, text in self.captions.items():
             widget.configure(text=translate(text, code))
+        for key in ('source', 'sink'):
+            self.refresh_audio(key)
         # Preserve selection by index; display labels are not SDK parameter values.
         for menu, choices, names in self.localized_menus.values():
             selected = menu.current()
@@ -267,6 +304,9 @@ class Window:
             if selected >= 0:
                 menu.current(selected)
 
+        menu, choices, _ = self.localized_menus['language']
+        language = self.recognition or ('auto' if code == 'en' else 'ja')
+        menu.current(choices.index(language))
         self.sync()
 
     def mode(self):
@@ -305,6 +345,18 @@ class Window:
             self.hint.grid_remove()
         self.sources['mic'].configure(text=translate('マイク（最大15秒）' if mode == 'alm' else 'マイク',
                                                      self.language))
+        mic = mode == 'voiceagent' or (mode in ('alm', 'speech2text') and self.media.get() == 'mic')
+        speaker = mode in ('voiceagent', 'alm')
+        for key, show in [('source', mic), ('sink', speaker)]:
+            group = self.widgets[key].master
+            if show:
+                group.grid(column=1 if key == 'sink' and mic else 0, columnspan=1 if mic and speaker else 2)
+            else:
+                group.grid_remove()
+        if mic or speaker:
+            self.audio_row.pack(before=self.details, fill='x', pady=(6, 0))
+        else:
+            self.audio_row.pack_forget()
         cards.render(self.cards, mode, self.language)
         self.details.configure(text=('−  ' if self.expanded else '+  ') + translate('詳細設定', self.language))
         visible = {14}
@@ -350,6 +402,8 @@ class Window:
 
     def start(self):
         cfg = copy.copy(self.cfg)
+        for key, routes in self.routes.items():
+            setattr(cfg, key, routes[self.widgets[key].current()])
         for key, v in self.values.items():
             value = v.get()
             if key in self.localized_menus:

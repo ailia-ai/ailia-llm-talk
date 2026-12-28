@@ -40,7 +40,7 @@ EN = {
 
     'デモ': 'Demo',
     '入力': 'Input',
-    'マイク': 'Mic',
+    'マイク': 'Mic', 'スピーカー': 'Speaker', 'システム既定': 'System default',
     'サンプル': 'Sample',
     'カメラ': 'Camera',
     'ファイル': 'File',

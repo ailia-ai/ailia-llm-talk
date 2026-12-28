@@ -29,9 +29,10 @@ def pulse():
 
 class Playback:
     """Only one writer at a time. Join the playback worker before ending a turn."""
-    def __init__(self, muted, *, portable=None):
+    def __init__(self, muted, *, sink=None, portable=None):
         self.portable = sys.platform != "linux" if portable is None else portable
         self.muted = muted
+        self.sink = sink
         self.lib = None
         self.stream = None
         self.rate = None
@@ -39,7 +40,8 @@ class Playback:
     def _open(self, rate):
         if self.portable:
             import sounddevice as sd
-            self.stream = sd.OutputStream(samplerate=rate, channels=1, dtype='float32')
+            device = int(self.sink) if self.sink and self.sink.isdecimal() else self.sink
+            self.stream = sd.OutputStream(device=device, samplerate=rate, channels=1, dtype='float32')
             self.rate = rate
             return
         if self.lib is None:
@@ -48,7 +50,8 @@ class Playback:
         spec = SampleSpec(5, rate, 1)
         attr = BufferAttr(-1, rate * 4 // 20, -1, -1, -1)
         error = C.c_int()
-        self.stream = self.lib.pa_simple_new(None, b'ailia-llm-talk', 1, None, b'Voice',
+        device = self.sink.encode() if self.sink else None
+        self.stream = self.lib.pa_simple_new(None, b'ailia-llm-talk', 1, device, b'Voice',
                                              spec, None, attr, error)
         if not self.stream:
             raise RuntimeError(f'PulseAudio open failed ({error.value})')

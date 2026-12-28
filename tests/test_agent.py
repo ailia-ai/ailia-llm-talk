@@ -174,7 +174,7 @@ class Tests(unittest.TestCase):
                 stopped.set()
 
         with patch('agent.audio.microphone', capture):
-            recorder = Recorder(None, time.monotonic() + .03)
+            recorder = Recorder(None)
             try:
                 timestamp, samples = next(recorder.frames(lambda: None))
                 self.assertEqual(samples.size, 800)

@@ -62,21 +62,23 @@ def microphone(source, check):
 
 
 class Recorder:
-    def __init__(self, source, ready_at):
+    def __init__(self, source, *, paused=False):
+        self.enabled = threading.Event()
+        if not paused:
+            self.enabled.set()
         self.stop = threading.Event()
         self.queue = queue.SimpleQueue()
-        self.thread = threading.Thread(target=self.record, args=(source, ready_at), name='Microphone')
+        self.thread = threading.Thread(target=self.record, args=(source,), name='Microphone')
         self.thread.start()
 
-    def record(self, source, ready_at):
+    def record(self, source):
         def check():
             if self.stop.is_set():
                 raise Cancelled()
         try:
             for x in microphone(source, check):
-                now = time.monotonic()
-                if now >= ready_at:
-                    self.queue.put((now, x))
+                if self.enabled.is_set():
+                    self.queue.put((time.monotonic(), x))
         except Exception as exc:
             self.queue.put(exc)
 
