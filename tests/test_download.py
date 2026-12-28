@@ -42,7 +42,8 @@ class DownloadTests(unittest.TestCase):
 
     def test_model_selection(self):
         self.assertEqual(self.urls('--mode', 'tooluse', '--gemma', 'e4b', '--neuron-soc', 'mt6991'),
-                         ['gemma/neuron_adapter/v1.6.0/gemma4-e4b-mt6991-int16-mtp.neuron'])
+                         ['gemma/neuron_adapter/v1.6.0/gemma4-e4b-mt6991-int16-mtp.neuron',
+                          'gemma/neuron_adapter/v1.6.0/gemma4-e4b-mt6991-int16-mtp-assistant.neuron'])
         self.assertEqual(self.urls('--speech', 'cpu', '--llm', 'qnn', '--no-speak', '--no-mtp'),
                          ['whisper/encoder_medium.opt3.onnx', 'whisper/decoder_medium_fix_kv_cache.opt3.onnx',
                           'gemma/qnn/v1.6.0/gemma4-e2b-sm7635-int16-mtp.qnn',

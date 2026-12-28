@@ -21,9 +21,24 @@ class Modes(unittest.TestCase):
                 continue
             model = MagicMock()
             with self.subTest(mode=mode), patch('agent.sdk.ailia_llm.dll.ailiaLLMGetContextSize'):
-                Gemma.load(model, parse(['--backend', 'neuron', '--mode', mode, '--no-mtp']))
+                Gemma.load(model, parse(['--backend', 'neuron', '--neuron-soc', 'mt8391', '--mode', mode, '--no-mtp']))
                 self.assertEqual(model.open_multimodal_projector.called, mode in ('voiceagent', 'vlm', 'alm'))
                 model.open_mtp_model.assert_not_called()
+
+    def test_voice_agent_load_order(self):
+        for size, expected in [('e4b', ['llm', 'voice', 'speech']), ('e2b', ['voice', 'speech', 'llm'])]:
+            cfg = parse(['--offline', '--gemma', size, '--query', 'hello', '--mute'])
+            session = Session(cfg, MagicMock())
+            order = []
+            with self.subTest(size=size), patch('agent.session.Gemma') as gemma, \
+                    patch('agent.session.Speech') as speech, patch('agent.session.Synth') as synth, \
+                    patch.object(session, 'capture', return_value='hello'), patch.object(session, 'respond'):
+                gemma.return_value.__enter__.return_value.load.side_effect = lambda cfg: order.append('llm')
+                synth.side_effect = lambda cfg: order.append('voice') or MagicMock()
+                speech.return_value.__enter__.return_value.open.side_effect = lambda *_: order.append('speech')
+                session.run()
+                self.assertEqual(order, expected)
+                gemma.return_value.__exit__.assert_called_once()
 
     def test_standalone_sessions(self):
         for mode in ('speech2text', 'llm', 'vlm', 'alm', 'tooluse'):

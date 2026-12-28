@@ -37,7 +37,7 @@ def parse(argv=None):
     parser.add_argument('--whisper', choices=['tiny', 'base', 'small', 'medium', 'large-v3', 'large-v3-turbo'], default='medium')
     parser.add_argument('--gemma', choices=['e2b', 'e4b'], default='e2b')
     parser.add_argument('--language', choices=['ja', 'auto', 'en'])
-    parser.add_argument('--mtp', action=argparse.BooleanOptionalAction)
+    parser.add_argument('--mtp', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--switching', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--speak', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--query', action='append', help='Prompt or Voice Agent test phrase (repeatable)')
@@ -62,8 +62,6 @@ def parse(argv=None):
     configure_backends(cfg)
     if cfg.query and any(not s.strip() for s in cfg.query):
         parser.error('--query requires non-empty text')
-    if cfg.mtp is None:
-        cfg.mtp = cfg.gemma == 'e2b'
     if cfg.llm == 'qnn' and cfg.gemma == 'e4b':
         cfg.speak = False
     return cfg

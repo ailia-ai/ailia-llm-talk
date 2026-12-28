@@ -20,7 +20,7 @@ def configure_backends(cfg):
     for product, api in [('speech', AiliaSpeechModel), ('llm', AiliaLLM), ('voice', GPTSoVITSV2Pro)]:
         requested = getattr(cfg, product) or cfg.backend
         detected = 'cpu'
-        if requested != 'cpu':
+        if requested != 'cpu' or not cfg.headless:
             try:
                 soc = (api.get_model_name() or '').lower()
             except RuntimeError:
@@ -61,7 +61,9 @@ def package(cfg, product, suffix=''):
     soc = cfg.qnn_soc if backend == 'qnn' else cfg.neuron_soc
     if not soc:
         detected, name = cfg.socs.get(product, (None, None))
-        soc = name if backend == detected else ('sm7635' if backend == 'qnn' else 'mt8391')
+        if backend != detected:
+            raise ValueError(f'{product}: cannot detect a {backend} SoC. Specify --{backend}-soc.')
+        soc = name
     if not re.fullmatch(r'[a-zA-Z0-9_-]+', soc):
         raise ValueError(f'Invalid SoC: {soc}')
     if product == 'voice':
