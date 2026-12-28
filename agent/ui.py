@@ -76,7 +76,11 @@ class Window:
     def __init__(self, cfg):
         self.cfg = cfg
         self.language = system_language()
-        self.root = tk.Tk()
+        self.root = tk.Tk(className='AiliaLLMTalk')
+        icon = Path(__file__).resolve().parents[1] / 'images' / 'ailia.jpg'
+        if icon.is_file():
+            with Image.open(icon) as image:
+                self.root.iconphoto(True, photo(image.convert('RGB')))
         self.root.title('ailia LLM Talk')
         self.root.geometry(f'620x{min(726, self.root.winfo_screenheight()-68)}')
         style = ttk.Style(self.root)

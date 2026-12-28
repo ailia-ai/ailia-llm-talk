@@ -68,3 +68,37 @@ python main.py --mode speech2text --input assets/demo.wav --language auto --head
 - `--query` を繰り返すと同じ会話を続けられます。`--mute` は音声合成を行い、再生だけを省きます。
 - `--camera 0` で既定のカメラを指定できます。Linux では `--camera /dev/video0` も使用できます。ALM でマイク録音を使う場合は `--mic` を指定します。
 - `--models` と `--assets` でモデルと補助ファイルの場所を変更できます。その他のオプションは `python main.py --help` で確認できます。
+
+## Linux のアプリ一覧に登録する
+
+Genio 520 の Debian デスクトップで、ログイン中のユーザーのアプリ一覧に登録する手順です。リポジトリのルートで、依存パッケージをインストールした Python 環境を有効にして実行します。仮想環境が `.venv` にある場合は、先に `source .venv/bin/activate` を実行してください。
+
+```sh
+app_dir="$PWD"
+python_bin="$(python -c 'import sys; print(sys.executable)')"
+apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+mkdir -p "$apps"
+cat > "$apps/ailia-llm-talk.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=ailia LLM Talk
+Exec="$python_bin" "$app_dir/main.py"
+Path=$app_dir
+Icon=$app_dir/images/ailia.jpg
+StartupWMClass=Ailiallmtalk
+Terminal=false
+Categories=AudioVideo;Audio;
+EOF
+```
+
+アプリ一覧で「ailia LLM Talk」を検索し、赤い ailia アイコンから起動します。リポジトリや Python 環境を移動した場合は、移動先で登録し直してください。
+
+Desktop フォルダにも追加する場合は、同じ端末で続けて実行します。
+
+```sh
+launcher="$(xdg-user-dir DESKTOP)/ailia-llm-talk.desktop"
+install -m 755 "$apps/ailia-llm-talk.desktop" "$launcher"
+gio set "$launcher" metadata::trusted true
+```
+
+GNOME でデスクトップアイコンの表示が無効な場合も、アプリ一覧から起動できます。
