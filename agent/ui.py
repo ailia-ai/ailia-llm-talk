@@ -13,7 +13,7 @@ from math import cos, sin, pi
 
 from PIL import Image, ImageDraw
 
-from .i18n import system_language, translate
+from .i18n import translate
 from .models import BACKENDS
 from .session import Session
 from .devices import devices
@@ -76,7 +76,7 @@ class Orb:
 class Window:
     def __init__(self, cfg):
         self.cfg = cfg
-        self.language = system_language()
+        self.language = 'ja'
         self.recognition = cfg.language if cfg.language_explicit else None
         self.root = tk.Tk(className='AiliaLLMTalk')
         icon = Path(__file__).resolve().parents[1] / 'images' / 'ailia.jpg'
