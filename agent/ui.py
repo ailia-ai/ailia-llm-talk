@@ -108,7 +108,7 @@ class Window:
         self.root.bind('<Unmap>', self.hidden)
         self.session = None
         self.quitting = False
-        self.mtp = {'e2b': True, 'e4b': False, cfg.gemma: cfg.mtp}
+        self.mtp = {'e2b': True, 'e4b': True, cfg.gemma: cfg.mtp}
         self.events = queue.SimpleQueue()
         self.worker = None
         self.setup()

@@ -63,6 +63,7 @@ class WindowTests(unittest.TestCase):
             prepare_models(w.cfg)
         names = [call.args[1].name for call in fetch.call_args_list]
         self.assertIn('gemma4-e4b-mt8391-int16-mtp.neuron', names)
+        self.assertIn('gemma4-e4b-mt8391-int16-mtp-assistant.neuron', names)
         self.assertIn('gpt_sovits_v2_pro_mt8391_int16.neuron', names)
         self.assertFalse(any(name.endswith('.qnn') for name in names))
         w.end()

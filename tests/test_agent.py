@@ -52,7 +52,8 @@ class Tests(unittest.TestCase):
                 switching(SimpleNamespace(set_qnn_graph_switching=calls.append), cfg, product)
             self.assertEqual(calls, [True] * (3 if backend == 'qnn' else 0))
             cfg = parse(['--backend', backend, '--gemma', 'e4b'])
-            self.assertFalse(cfg.mtp)
+            self.assertTrue(cfg.mtp)
+            self.assertFalse(parse(['--backend', backend, '--gemma', 'e4b', '--no-mtp']).mtp)
             self.assertEqual(cfg.speak, backend == 'neuron')
 
     def test_query_sampling_is_scoped(self):
