@@ -35,9 +35,22 @@ class Interaction(unittest.TestCase):
             states = [value for key, value in events if key == 'state']
             self.assertLess(states.index('入力準備'), states.index('入力待ち'))
 
+    def test_speech_model_visible_while_waiting_for_start(self):
+        for args in ([], ['--input', 'demo.wav'], ['--input', 'custom.wav']):
+            with self.subTest(args=args), patch('agent.session.Speech'):
+                events = []
+                cfg = parse(['--mode', 'speech2text', '--offline', '--whisper', 'large-v3-turbo', *args])
+                session = Session(cfg, lambda *event: events.append(event))
+                session.requests.put(None)
+                session.run()
+                self.assertIn(('state', '入力待ち'), events)
+                self.assertNotIn(('state', '音声認識中'), events)
+                self.assertEqual([v for k, v in events if k == 'progress'], ['Whisper large-v3-turbo'])
+
     def test_transcribe_again_without_reopening_whisper(self):
         path = str(Path(__file__).parents[1] / 'reference_audio_captured_by_ax.wav')
         session = Session(parse(['--offline', '--mode', 'speech2text', '--input', path]), MagicMock())
+        session.requests.put(path)
         session.requests.put(path)
         session.requests.put(None)
         with patch('agent.session.Speech') as speech:

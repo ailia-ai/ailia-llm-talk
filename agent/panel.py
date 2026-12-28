@@ -39,7 +39,8 @@ class Panel:
         self.meter = tk.Canvas(root, height=30, bg=BG, highlightthickness=0)
         self.levels = []
         self.examples = tk.Frame(root, bg=BG)
-        self.capture = self.play = self.pause = None
+        self.audio_path = cfg.input if self.mode == 'speech2text' else None
+        self.capture = self.play = None
         if self.mode != 'speech2text':
             self.reset = self.button('新しい会話', lambda: self.request(('reset', None)))
         if self.mode in ('vlm', 'alm') or (self.mode == 'speech2text' and cfg.input):
@@ -49,8 +50,6 @@ class Panel:
         if self.mode == 'alm' and not cfg.mute:
             self.play = self.button('再生', lambda: self.request(('play', None)))
         if self.mode == 'speech2text':
-            if not cfg.input:
-                self.pause = self.button('一時停止', self.toggle_pause)
             self.button('保存', self.save, always=True)
             self.button('クリア', self.clear, always=True)
         self.copy_button = self.button('コピー', self.copy, always=True)
@@ -69,7 +68,8 @@ class Panel:
             self.info.configure(text=f'Gemma 4 {cfg.gemma.upper()}  ·  {cfg.llm.upper()}')
         bottom = tk.Frame(root, bg=BG)
         bottom.pack(side='bottom', fill='x', pady=(12, 0))
-        self.action = t.button(bottom, text=self.tr('送信'), command=self.submit, role=t.PRIMARY)
+        title = '開始' if self.mode == 'speech2text' else '送信'
+        self.action = t.button(bottom, text=self.tr(title), command=self.submit, role=t.PRIMARY)
         t.set_button(self.action, t.PRIMARY, False)
         self.action.pack(side='right', padx=(10, 0))
         self.presets = []
@@ -93,9 +93,6 @@ class Panel:
             self.draft.trace_add('write', self.update_send)
             self.entry.bind('<Return>', lambda _: self.submit() if not self.busy else None)
             self.entry.focus_set()
-        else:
-            self.partial = tk.Label(bottom, bg=BG, fg=DIM, anchor='w', font=t.BODY)
-            self.partial.pack(fill='x', expand=True)
         body = tk.Frame(root, bg=BG)
         body.pack(fill='both', expand=True)
         self.log = tk.Text(body, bg=BG, fg=FG, wrap='word', font=t.BODY, bd=0,
@@ -104,6 +101,7 @@ class Panel:
         bar.pack(side='right', fill='y')
         self.log.configure(yscrollcommand=bar.set)
         self.log.pack(fill='both', expand=True)
+        self.log.tag_configure('intermediate', foreground=DIM)
         self.log.tag_configure('user', foreground=t.USER, spacing1=16)
         self.log.tag_configure('tool', foreground=DIM, font=t.CODE)
         self.log.mark_set('reply', '1.0')
@@ -146,7 +144,7 @@ class Panel:
 
     def copy(self):
         root = self.window.root
-        text = self.log.get('1.0', 'end').strip()
+        text = self.log.get('1.0', 'reply' if self.mode == 'speech2text' else 'end').strip()
         if text:
             root.clipboard_clear()
             root.clipboard_append(text)
@@ -157,23 +155,21 @@ class Panel:
         name = filedialog.asksaveasfilename(parent=self.window.root, defaultextension='.txt')
         if name:
             try:
-                Path(name).write_text(self.log.get('1.0', 'end-1c'), encoding='utf-8')
+                Path(name).write_text(self.log.get('1.0', 'reply' if self.mode == 'speech2text' else 'end-1c'), encoding='utf-8')
             except OSError as exc:
                 self.event('warning', str(exc))
 
     def choose(self):
         pattern = '*.jpg *.jpeg *.png *.webp' if self.mode == 'vlm' else '*.wav'
         path = filedialog.askopenfilename(parent=self.window.root, filetypes=[('Media', pattern), ('All', '*')])
-        if path:
-            self.request(path if self.mode == 'speech2text' else ('replace', path))
-
-    def toggle_pause(self):
-        if self.window.state == '一時停止中':
-            self.request('resume')
+        if not path:
+            return
+        if self.mode == 'speech2text':
+            self.audio_path = path
+            self.info.configure(text=Path(path).name)
+            self.warning.pack_forget()
         else:
-            t.set_button(self.pause, t.SECONDARY, False)
-            self.window.session.paused.set()
-            self.window.session.send.set()
+            self.request(('replace', path))
 
     def request(self, item):
         self.warning.pack_forget()
@@ -185,8 +181,13 @@ class Panel:
 
     def submit(self):
         session = self.window.session
-        if self.window.state in ('録音中', '音声待機中'):
+        if self.mode == 'speech2text' and self.window.state == '入力待ち':
+            self.request(self.audio_path or 'start')
+            return
+        if self.window.state == '録音中':
             session.send.set()
+            if self.mode == 'speech2text':
+                self.status.configure(text=self.tr('音声認識中'))
         elif self.busy:
             session.interrupt()
         else:
@@ -200,31 +201,35 @@ class Panel:
     def event(self, key, value):
         if key == 'state':
             self.status.configure(text=self.tr('完了' if value == 'テスト完了' else value))
-            ready = value in ('入力待ち', 'テスト完了', '入力準備', '音声待機中', '一時停止中')
+            ready = value in ('入力待ち', 'テスト完了', '入力準備')
             for button in self.controls:
                 enabled = ready and (value != '入力準備' or button not in (self.play, self.reset))
                 role = t.PRIMARY if value == '入力準備' and button == self.capture else t.SECONDARY
                 t.set_button(button, role, enabled)
             for button in self.presets:
                 t.set_button(button, t.PRESET, value == '入力待ち')
-            if self.pause:
-                self.pause.configure(text=self.tr('再開' if value == '一時停止中' else '一時停止'))
             if value == '考え中':
                 self.progress.configure(text='')
-            if value in ('録音中', '再生中', '音声待機中'):
+            if value in ('録音中', '再生中'):
                 self.levels.clear()
                 self.meter.pack(before=self.toolbar, fill='x')
             else:
                 self.meter.pack_forget()
+            if self.mode == 'speech2text':
+                recording = value == '録音中'
+                self.action.configure(text=self.tr('停止' if recording else '開始'))
+                t.set_button(self.action, t.INTERRUPT if recording else t.PRIMARY,
+                             recording or value == '入力待ち')
+                return
             self.busy = value != '入力待ち'
-            label = {'再生中': '停止', '録音中': '録音終了', '考え中': '停止', '入力待ち': '送信', '音声待機中': '送信'}.get(value)
-            if value in ('テスト完了', '入力準備', '一時停止中'):
+            label = {'再生中': '停止', '録音中': '録音終了', '考え中': '停止', '入力待ち': '送信'}.get(value)
+            if value in ('テスト完了', '入力準備'):
                 self.action.pack_forget()
             else:
-                self.action.pack(side='right', before=self.entry if self.entry else self.partial, padx=(10, 0))
+                self.action.pack(side='right', before=self.entry, padx=(10, 0))
                 self.action.configure(text=self.tr(label or '送信'))
                 role = t.INTERRUPT if label in ('停止', '録音終了') else t.PRIMARY
-                t.set_button(self.action, role, bool(label) and value != '音声待機中')
+                t.set_button(self.action, role, bool(label))
             if not self.busy:
                 self.update_send()
                 self.entry.focus_set()
@@ -256,10 +261,13 @@ class Panel:
             if self.mode == 'tooluse':
                 self.temperature = None
                 self.draw_ac()
-        elif key == 'ready':
-            t.set_button(self.action, t.PRIMARY)
         elif key == 'input':
-            self.partial.configure(text=value[-40:])
+            self.log.configure(state='normal')
+            self.log.delete('reply', 'end-1c')
+            if value.strip():
+                self.log.insert('end', value.strip() + '…', 'intermediate')
+            self.log.see('end')
+            self.log.configure(state='disabled')
         elif key == 'temperature':
             self.temperature = value
             self.draw_ac()
@@ -271,7 +279,7 @@ class Panel:
             if key == 'question':
                 log.insert('end', value + '\n', 'user')
             elif key == 'transcript':
-                self.partial.configure(text='')
+                self.log.delete('reply', 'end-1c')
                 log.insert('end', (value or self.tr('音声が検出されませんでした')) + '\n')
             elif key == 'turn_done':
                 log.insert('end', '\n')
