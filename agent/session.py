@@ -5,7 +5,7 @@ import subprocess
 import threading
 import time
 import wave
-from contextlib import closing, ExitStack, nullcontext
+from contextlib import closing, ExitStack
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -33,7 +33,6 @@ class Session:
         self.closed = threading.Event()
         self.cancel = threading.Event()
         self.send = threading.Event()
-        self.paused = threading.Event()
         self.new_chat = threading.Event()
         self.mic = None
         self.lock = threading.Lock()
@@ -119,25 +118,23 @@ class Session:
             else:
                 raise RuntimeError('Silero VADがテスト音声の終了を検出できませんでした')
         else:
-            # Speech2Text owns a recorder per capture. Voice Agent owns it per session.
-            source = nullcontext(self.mic) if self.mic else closing(Recorder(self.cfg.source))
-            with source as recorder:
+            recorder = self.mic
+            with self.lock:
+                recorder.resume()
+            try:
+                for i, (_, x) in enumerate(recorder.frames(self.check)):
+                    if i == 0:
+                        self.emit('state', '音声待機中')
+                        self.emit('ready', True)
+                    self.meter(x)
+                    self.speech.push(x, 16000)
+                    if self.send.is_set() or self.speech.number('VadBuffered'):
+                        break
+            finally:
                 with self.lock:
-                    recorder.resume()
-                try:
-                    for i, (_, x) in enumerate(recorder.frames(self.check)):
-                        if i == 0:
-                            self.emit('state', '音声待機中')
-                            self.emit('ready', True)
-                        self.meter(x)
-                        self.speech.push(x, 16000)
-                        if self.send.is_set() or self.speech.number('VadBuffered'):
-                            break
-                finally:
-                    with self.lock:
-                        recorder.pause()
-                        if self.cancel.is_set() and not self.new_chat.is_set():
-                            recorder.resume()
+                    recorder.pause()
+                    if self.cancel.is_set() and not self.new_chat.is_set():
+                        recorder.resume()
         self.emit('state', '音声認識中')
         self.emit('answer', '')
         self.emit('input', '')
@@ -226,39 +223,49 @@ class Session:
                 self.speech.push(x.mean(axis=1, dtype=np.float32) / 32768, rate)
             self.emit('transcript', self.speech.finish(self.check))
 
+    def live_transcription(self):
+        self.check()
+        self.send.clear()
+        # Kotlin reads 100 ms at 16 kHz while recognition runs on a separate thread.
+        with closing(Recorder(self.cfg.source, stop=self.send, meter=self.meter, block_size=1600)) as recorder:
+            self.emit('state', '録音中')
+            for x in recorder.batches(self.check):
+                self.speech.push(x, 16000)
+                for line in self.speech.live_lines(self.check):
+                    self.emit('transcript', line)
+        self.emit('state', '音声認識中')
+        for line in self.speech.live_lines(self.check, final=True):
+            self.emit('transcript', line)
+        self.emit('input', '')
+
     def standalone(self):
         cfg = self.cfg
         try:
             if cfg.mode == 'speech2text':
                 self.emit('progress', 'Whisper ' + cfg.whisper)
-                with Speech() as self.speech:
+                with Speech(live=not cfg.input) as self.speech:
                     self.speech.open(cfg, self.partial)
-                    self.emit('progress', '')
-                    if cfg.input:
+                    while not self.closed.is_set():
                         path = cfg.input
-                        while path and not self.closed.is_set():
+                        if not cfg.headless:
+                            self.emit('state', '入力待ち')
+                            request = self.requests.get()
+                            if request is None:
+                                return
+                            if cfg.input:
+                                path = request
+                        if path:
                             try:
                                 self.transcribe_file(path)
                             except (OSError, wave.Error, EOFError, ValueError) as exc:
                                 if cfg.headless:
                                     raise
+                                self.emit('input', '')
                                 self.emit('warning', str(exc) or 'WAVを読み込めません')
-                            if cfg.headless:
-                                break
-                            self.emit('state', 'テスト完了')
-                            path = self.requests.get()
-                            if path:
-                                self.emit('source', Path(path).name)
-                    else:
-                        while not self.closed.is_set():
-                            if self.paused.is_set():
-                                self.emit('state', '一時停止中')
-                                if self.requests.get() is None:
-                                    return
-                                self.paused.clear()
-                            text = self.capture(None)
-                            if text:
-                                self.emit('transcript', text)
+                        else:
+                            self.live_transcription()
+                        if cfg.headless:
+                            break
             else:
                 manual = not cfg.headless and (cfg.mic or (cfg.mode == 'vlm' and cfg.camera))
                 try:

@@ -21,8 +21,12 @@ def switching(net, cfg, product):
 
 
 class Speech:
+    def __init__(self, *, live=False):
+        self.live = live
+
     def __enter__(self):
-        self.model = ailia_speech.AiliaSpeechModel(num_thread=4)
+        flags = ailia_speech.AILIA_SPEECH_FLAG_LIVE if self.live else ailia_speech.AILIA_SPEECH_FLAG_NONE
+        self.model = ailia_speech.AiliaSpeechModel(num_thread=4, flags=flags)
         return self
 
     def __exit__(self, *_):
@@ -36,7 +40,7 @@ class Speech:
             encoder, decoder = package(cfg, 'speech'), None
         typ = {'tiny': 0, 'base': 1, 'small': 2, 'medium': 3, 'large-v3': 5, 'large-v3-turbo': 5}[cfg.whisper]
         self.model.open(encoder, decoder, typ, vad_path=Path(cfg.assets) / 'silero_vad_v6_2.onnx')
-        self.model.set_silent_threshold(.5, .25, 1)
+        self.model.set_silent_threshold(.5, 1 if self.live else .25, 1)
         if cfg.language != 'auto':
             self.call('SetLanguage', cfg.language.encode())
         self.callback = ailia_speech.AILIA_SPEECH_USER_API_INTERMEDIATE_CALLBACK(
@@ -57,15 +61,35 @@ class Speech:
         x = np.ascontiguousarray(samples, dtype=np.float32)
         self.call('PushInputData', x, 1, x.size, rate)
 
+    def transcribe(self, check):
+        check()
+        self.call('Transcribe')
+        for i in range(self.number('GetTextCount')):
+            text = ailia_speech.AILIASpeechText()
+            self.call('GetText', C.byref(text), ailia_speech.AILIA_SPEECH_TEXT_VERSION, i)
+            yield text
+
+    def live_lines(self, check, *, final=False):
+        def stamp(seconds):
+            minutes, seconds = divmod(int(seconds), 60)
+            return f'{minutes:02d}:{seconds:02d}'
+
+        if final:
+            self.call('FinalizeInputData')
+        flag = 'Complete' if final else 'Buffered'
+        while bool(self.number(flag)) != final:
+            for text in self.transcribe(check):
+                line = (text.text or b'').decode().strip()
+                if line:
+                    yield f'[{stamp(text.time_stamp_begin)} - {stamp(text.time_stamp_end)}] {line}'
+        if final:
+            self.call('ResetTranscribeState')
+
     def finish(self, check):
         self.call('FinalizeInputData')
         parts = []
         while self.number('VadBuffered'):
-            check()
-            self.call('Transcribe')
-            for i in range(self.number('GetTextCount')):
-                text = ailia_speech.AILIASpeechText()
-                self.call('GetText', C.byref(text), ailia_speech.AILIA_SPEECH_TEXT_VERSION, i)
+            for text in self.transcribe(check):
                 parts.append((text.text or b'').decode())
         if not self.number('Complete'):
             raise RuntimeError('Whisperの入力が未処理です')

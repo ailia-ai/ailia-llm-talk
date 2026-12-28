@@ -62,8 +62,10 @@ def microphone(source, check):
 
 
 class Recorder:
-    def __init__(self, source, *, paused=False):
-        self.stop = threading.Event()
+    def __init__(self, source, *, paused=False, stop=None, meter=None, block_size=0):
+        self.block_size = block_size
+        self.meter = meter
+        self.stop = stop if stop is not None else threading.Event()
         self.queue = None if paused else queue.SimpleQueue()
         self.error = None
         self.thread = threading.Thread(target=self.record, args=(source,), name='Microphone')
@@ -81,13 +83,36 @@ class Recorder:
         def check():
             if self.stop.is_set():
                 raise Cancelled()
+        def enqueue(x):
+            target = self.queue
+            if target is not None:
+                if self.meter:
+                    self.meter(x)
+                target.put((time.monotonic(), x))
+
+        pending = []
+        size = 0
         try:
             for x in microphone(source, check):
-                target = self.queue
-                if target is not None:
-                    target.put((time.monotonic(), x))
+                if not self.block_size:
+                    enqueue(x)
+                    continue
+                while x.size:
+                    count = min(self.block_size - size, x.size)
+                    pending.append(x[:count])
+                    size += count
+                    x = x[count:]
+                    if size == self.block_size:
+                        enqueue(np.concatenate(pending))
+                        pending.clear()
+                        size = 0
+        except Cancelled:
+            pass
         except Exception as exc:
             self.error = exc
+        finally:
+            if pending:
+                enqueue(np.concatenate(pending))
 
     def frames(self, check):
         while True:
@@ -95,10 +120,22 @@ class Recorder:
             try:
                 item = self.queue.get(timeout=.05)
             except queue.Empty:
-                if self.error is not None:
-                    raise self.error
+                if not self.thread.is_alive() and self.queue.empty():
+                    if self.error is not None:
+                        raise self.error
+                    return
                 continue
             yield item
+
+    def batches(self, check):
+        # One consumer, like Kotlin's MicAudioBuffer.take(): snapshot the entire backlog.
+        for _, first in self.frames(check):
+            count = self.queue.qsize()
+            if count:
+                rest = [self.queue.get_nowait()[1] for _ in range(count)]
+                yield np.concatenate([first, *rest])
+            else:
+                yield first
 
     def close(self):
         self.stop.set()
