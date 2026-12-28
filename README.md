@@ -93,6 +93,16 @@ EOF
 
 アプリ一覧で「ailia LLM Talk」を検索し、赤い ailia アイコンから起動します。リポジトリや Python 環境を移動した場合は、移動先で登録し直してください。
 
+GNOME でアイコンが見つからない場合は、Super + A でアプリ一覧を開き、次のページも確認してください。検索にも表示されない場合は、同じ端末で次のコマンドを実行して登録内容と起動を確認します。
+
+```sh
+desktop-file-validate "$apps/ailia-llm-talk.desktop"
+update-desktop-database "$apps"
+gtk-launch ailia-llm-talk
+```
+
+最初の2つのコマンドには `desktop-file-utils` が必要です。起動できても一覧に反映されない場合は、作業を保存してからログインし直してください。
+
 Desktop フォルダにも追加する場合は、同じ端末で続けて実行します。
 
 ```sh
