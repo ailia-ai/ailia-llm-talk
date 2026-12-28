@@ -24,6 +24,7 @@ def pulse():
     lib.pa_simple_free.restype = None
     lib.pa_simple_write.argtypes = [ptr, ptr, C.c_size_t, error]
     lib.pa_simple_drain.argtypes = [ptr, error]
+    lib.pa_simple_flush.argtypes = [ptr, error]
     return lib
 
 
@@ -37,7 +38,14 @@ class Playback:
         self.stream = None
         self.rate = None
 
-    def _open(self, rate):
+    def open(self, rate):
+        if self.muted:
+            return
+        if self.stream:
+            if self.rate == rate:
+                return
+            self.drain()
+            self.close()
         if self.portable:
             import sounddevice as sd
             device = int(self.sink) if self.sink and self.sink.isdecimal() else self.sink
@@ -62,11 +70,7 @@ class Playback:
             return
         samples, rate = audio
         check()
-        if self.stream and rate != self.rate:
-            self.drain()
-            self.close()
-        if not self.stream:
-            self._open(rate)
+        self.open(rate)
         # Short writes keep cancellation responsive during playback.
         pcm = np.ascontiguousarray(samples, dtype='<f4')
         step = max(1, rate // 50)
@@ -91,8 +95,19 @@ class Playback:
             if self.lib.pa_simple_drain(self.stream, error) < 0:
                 raise RuntimeError(f'PulseAudio drain failed ({error.value})')
 
+    def flush(self):
+        """Discard an interrupted reply without releasing the device."""
+        if not self.stream:
+            return
+        if self.portable:
+            if self.stream.active:
+                self.stream.abort()
+            return
+        error = C.c_int()
+        if self.lib.pa_simple_flush(self.stream, error) < 0:
+            raise RuntimeError(f'PulseAudio flush failed ({error.value})')
+
     def close(self):
-        # Disconnect without draining on interruption, discarding pending samples.
         if self.stream:
             if self.portable:
                 self.stream.close()

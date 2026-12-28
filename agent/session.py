@@ -5,7 +5,7 @@ import subprocess
 import threading
 import time
 import wave
-from contextlib import closing, ExitStack
+from contextlib import closing, ExitStack, nullcontext
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -35,7 +35,7 @@ class Session:
         self.send = threading.Event()
         self.paused = threading.Event()
         self.new_chat = threading.Event()
-        self.pending_mic = None
+        self.mic = None
         self.lock = threading.Lock()
         self.requests = queue.SimpleQueue()
         self.player = Playback(cfg.mute, sink=cfg.sink)
@@ -45,23 +45,11 @@ class Session:
             raise Cancelled()
 
     def interrupt(self):
-        self.cancel.set()
-        if self.cfg.query or self.cfg.mode != 'voiceagent':
-            return
-        # Buffer the interruption while an uninterruptible synthesis finishes.
-        # Only the model thread feeds the buffered frames to the Speech API.
         with self.lock:
-            if not self.closed.is_set():
-                if self.pending_mic is None:
-                    self.pending_mic = Recorder(self.cfg.source)
-                else:
-                    self.pending_mic.enabled.set()
-
-    def cleanup_mic(self):
-        with self.lock:
-            if self.pending_mic is not None:
-                self.pending_mic.close()
-                self.pending_mic = None
+            self.cancel.set()
+            if self.mic and not self.closed.is_set():
+                # Buffer speech while an interrupted synthesis finishes.
+                self.mic.resume()
 
     def partial(self, text):
         if self.closed.is_set() or self.cancel.is_set():
@@ -94,9 +82,6 @@ class Session:
     def output(self, audio, check):
         with self.lock:
             if not self.speaking:
-                # Warm up the input device while playing, without queuing the reply.
-                if not self.cfg.query and self.pending_mic is None and not self.closed.is_set():
-                    self.pending_mic = Recorder(self.cfg.source, paused=True)
                 self.emit('state', '発話中')
                 self.speaking = True
         self.player.play(audio, check, self.meter)
@@ -134,20 +119,25 @@ class Session:
             else:
                 raise RuntimeError('Silero VADがテスト音声の終了を検出できませんでした')
         else:
-            valid = False
-            with self.lock:
-                recorder = self.pending_mic or Recorder(self.cfg.source)
-                self.pending_mic = None
-            with closing(recorder):
-                for _, x in recorder.frames(self.check):
-                    if not valid:
-                        self.emit('state', '音声待機中')
-                        self.emit('ready', True)
-                        valid = True
-                    self.meter(x)
-                    self.speech.push(x, 16000)
-                    if self.send.is_set() or self.speech.number('VadBuffered'):
-                        break
+            # Speech2Text owns a recorder per capture. Voice Agent owns it per session.
+            source = nullcontext(self.mic) if self.mic else closing(Recorder(self.cfg.source))
+            with source as recorder:
+                with self.lock:
+                    recorder.resume()
+                try:
+                    for i, (_, x) in enumerate(recorder.frames(self.check)):
+                        if i == 0:
+                            self.emit('state', '音声待機中')
+                            self.emit('ready', True)
+                        self.meter(x)
+                        self.speech.push(x, 16000)
+                        if self.send.is_set() or self.speech.number('VadBuffered'):
+                            break
+                finally:
+                    with self.lock:
+                        recorder.pause()
+                        if self.cancel.is_set() and not self.new_chat.is_set():
+                            recorder.resume()
         self.emit('state', '音声認識中')
         self.emit('answer', '')
         self.emit('input', '')
@@ -168,14 +158,12 @@ class Session:
                     self.emit('state', '音声合成中')
         finally:
             if stream:
-                try:
-                    stream.finish(failed)
-                    if not failed and self.speaking:
-                        self.player.drain()
-                finally:
-                    with self.lock:
-                        if self.pending_mic is not None:
-                            self.pending_mic.enabled.set()
+                stream.finish(failed)
+                if not failed and self.speaking:
+                    self.player.drain()
+            if self.mic and not failed:
+                with self.lock:
+                    self.mic.resume()
 
     def record_audio(self):
         self.send.clear()
@@ -336,12 +324,17 @@ class Session:
 
     def run(self):
         self.emit('state', '準備中')
-        if not self.cfg.offline:
-            prepare_models(self.cfg, lambda message: self.emit('progress', message), self.check)
-        if self.cfg.mode != 'voiceagent':
-            return self.standalone()
         with ExitStack() as stack:
-            stack.callback(self.player.close)
+            if self.cfg.mode == 'voiceagent':
+                if not self.cfg.query:
+                    self.mic = stack.enter_context(closing(Recorder(self.cfg.source, paused=True)))
+                stack.callback(self.player.close)
+                if self.cfg.speak or self.cfg.query:
+                    self.player.open(32000)  # GPT-SoVITS V2 Pro
+            if not self.cfg.offline:
+                prepare_models(self.cfg, lambda message: self.emit('progress', message), self.check)
+            if self.cfg.mode != 'voiceagent':
+                return self.standalone()
             if self.cfg.speak or self.cfg.query:
                 self.emit('progress', 'GPT-SoVITS V2 Pro')
                 self.synth = stack.enter_context(closing(Synth(self.cfg)))
@@ -355,7 +348,6 @@ class Session:
             model.load(self.cfg)
             self.chat = Dialogue(model, self.emit, self.photo)
             self.emit('progress', '')
-            stack.callback(self.cleanup_mic)
             queries = iter(self.cfg.query or [])
             while not self.closed.is_set():
                 query = next(queries, None)
@@ -374,9 +366,9 @@ class Session:
                     elif query:
                         raise RuntimeError('テスト音声を認識できませんでした')
                 except Exception as exc:
-                    self.player.close()
                     if not (isinstance(exc, Cancelled) or self.closed.is_set() or self.cancel.is_set()):
                         raise
+                    self.player.flush()
                     if query:
                         self.emit('state', 'テスト完了')
                         return
