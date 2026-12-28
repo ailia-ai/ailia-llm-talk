@@ -322,6 +322,13 @@ class Session:
             if not self.closed.is_set():
                 raise
 
+    def load_gemma(self, stack):
+        self.check()
+        self.emit('progress', 'Gemma 4 ' + self.cfg.gemma.upper())
+        model = stack.enter_context(Gemma())
+        model.load(self.cfg)
+        return model
+
     def run(self):
         self.emit('state', '準備中')
         with ExitStack() as stack:
@@ -335,6 +342,9 @@ class Session:
                 prepare_models(self.cfg, lambda message: self.emit('progress', message), self.check)
             if self.cfg.mode != 'voiceagent':
                 return self.standalone()
+            # Map E4B's large shared weights before smaller models fragment the NPU address space.
+            model = self.load_gemma(stack) if self.cfg.gemma == 'e4b' else None
+            self.check()
             if self.cfg.speak or self.cfg.query:
                 self.emit('progress', 'GPT-SoVITS V2 Pro')
                 self.synth = stack.enter_context(closing(Synth(self.cfg)))
@@ -343,9 +353,8 @@ class Session:
             self.speech = stack.enter_context(Speech())
             self.speech.open(self.cfg, self.partial)
             self.check()
-            self.emit('progress', 'Gemma 4 ' + self.cfg.gemma.upper())
-            model = stack.enter_context(Gemma())
-            model.load(self.cfg)
+            if model is None:
+                model = self.load_gemma(stack)
             self.chat = Dialogue(model, self.emit, self.photo)
             self.emit('progress', '')
             queries = iter(self.cfg.query or [])
