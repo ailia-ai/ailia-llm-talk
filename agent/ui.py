@@ -14,7 +14,6 @@ from math import cos, sin, pi
 from PIL import Image, ImageDraw
 
 from .i18n import translate
-from .models import BACKENDS
 from .session import Session
 from .devices import devices
 from .modes import MODES, SAMPLES
@@ -150,8 +149,14 @@ class Window:
 
         outer.bind('<Configure>', resize)
         frame.bind('<Configure>', lambda _: outer.configure(scrollregion=outer.bbox('all')))
-        for num, step in [(4, -1), (5, 1)]:
-            root.bind(f'<Button-{num}>', lambda _, s=step: outer.yview_scroll(s, 'units'))
+        def scroll_settings(event):
+            up = event.num == 4 or event.delta > 0
+            outer.yview_scroll(-1 if up else 1, 'units')
+            return 'break'
+
+        wheel = ('<Button-4>', '<Button-5>') if root.tk.call('tk', 'windowingsystem') == 'x11' else ()
+        for sequence in wheel:
+            root.bind(sequence, scroll_settings)
         frame.columnconfigure(1, weight=1)
         self.captions = {}
         self.localized_menus = {}
@@ -206,19 +211,31 @@ class Window:
         cameras = sorted(str(p) for p in Path('/dev').glob('video[0-9]*')) if sys.platform == 'linux' else ['0']
         if self.cfg.camera and self.cfg.camera not in cameras:
             cameras.append(self.cfg.camera)
+        def backends(product):
+            target = self.cfg.socs.get(product)
+            return ['cpu', target[0]] if target else ['cpu']
+
         fields = [
                   ('whisper','音声認識モデル',['tiny','base','small','medium','large-v3','large-v3-turbo']),
-                  ('speech','音声認識のバックエンド',BACKENDS),
+                  ('speech','音声認識のバックエンド',backends('speech')),
                   ('language','音声認識の言語',['ja','auto','en']),
                   ('gemma','Gemma 4',['e2b','e4b']),
-                  ('llm','テキスト生成のバックエンド',BACKENDS),
-                  ('voice','GPT-SoVITS V2 Pro',BACKENDS),
+                  ('llm','テキスト生成のバックエンド',backends('llm')),
+                  ('voice','GPT-SoVITS V2 Pro',backends('voice')),
                   ('camera','撮影に使うカメラ',['許可しない', *cameras])]
         for i, (key, caption, choices) in enumerate(fields, 6):
             label(caption, i)
-            v = self.values[key] = tk.StringVar(value=getattr(self.cfg, key) or choices[0])
+            value = getattr(self.cfg, key) or choices[0]
+            backend = key in ('speech', 'llm', 'voice')
+            if backend and value not in choices:
+                value = choices[-1]
+            v = self.values[key] = tk.StringVar(value=value)
             menu = ttk.Combobox(frame, values=choices, font=t.CONTROL, textvariable=v, state='readonly')
-            if key in ('camera', 'language'):
+            if backend:
+                self.localized_menus[key] = (menu, choices, ['CPU', 'NPU'][:len(choices)])
+                if len(choices) == 1:
+                    menu.configure(state='disabled')
+            elif key in ('camera', 'language'):
                 names = ['日本語', '自動判定', '英語'] if key == 'language' else choices
                 self.localized_menus[key] = (menu, choices, names)
             menu.grid(row=i, column=1, sticky='ew', pady=4, padx=6)
@@ -271,6 +288,11 @@ class Window:
         self.start_button.grid(row=18, column=0, columnspan=2, pady=(10, 4))
         self.captions[self.start_button] = '開始'
         self.widgets['language'].bind('<<ComboboxSelected>>', self.select_recognition, add='+')
+        # A closed combobox would otherwise change its selection before the page scrolls.
+        for widget in self.widgets.values():
+            if isinstance(widget, ttk.Combobox):
+                for sequence in (*wheel, '<MouseWheel>'):
+                    widget.bind(sequence, scroll_settings)
         self.set_language(self.language)
 
     def select_recognition(self, _):
@@ -319,6 +341,13 @@ class Window:
             self.file, self.file_mode = name, self.mode()
             self.sync()
 
+    def setting(self, key):
+        if key in self.localized_menus:
+            menu, choices, _ = self.localized_menus[key]
+            if menu.current() >= 0:
+                return choices[menu.current()]
+        return self.values[key].get()
+
     def sync(self, *_):
         v = self.values
         self.mtp[self.current] = v['mtp'].get()
@@ -327,7 +356,7 @@ class Window:
         box = self.widgets['speak']
         if str(box['state']) != 'disabled':
             self.speak = v['speak'].get()
-        allowed = self.current != 'e4b' or v['llm'].get() != 'qnn'
+        allowed = self.current != 'e4b' or self.setting('llm') != 'qnn'
         v['speak'].set(allowed and self.speak)
         box.configure(state='normal' if allowed else 'disabled')
         mode = self.mode()
@@ -395,7 +424,7 @@ class Window:
                     widget.grid()
                 else:
                     widget.grid_remove()
-        has_qnn = any(v[k].get() == 'qnn' for k in backends)
+        has_qnn = any(self.setting(k) == 'qnn' for k in backends)
         if not has_qnn:
             self.widgets['switching'].grid_remove()
         self.queries.configure(state='normal' if v['test'].get() else 'disabled')
@@ -404,13 +433,8 @@ class Window:
         cfg = copy.copy(self.cfg)
         for key, routes in self.routes.items():
             setattr(cfg, key, routes[self.widgets[key].current()])
-        for key, v in self.values.items():
-            value = v.get()
-            if key in self.localized_menus:
-                menu, choices, _ = self.localized_menus[key]
-                if menu.current() >= 0:
-                    value = choices[menu.current()]
-            setattr(cfg, key, value)
+        for key in self.values:
+            setattr(cfg, key, self.setting(key))
         cfg.mode = self.mode()
         cfg.mic = cfg.mode == 'alm' and self.media.get() == 'mic'
         cfg.input = None

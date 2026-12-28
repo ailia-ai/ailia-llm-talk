@@ -54,7 +54,7 @@ sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugi
 
 ## NPU を使う場合
 
-通常どおり `python main.py` で起動します。ailia Speech、ailia LLM、ailia Voice がそれぞれ取得した SoC 名に応じて、MediaTek では Neuron、Qualcomm では QNN のモデルを自動選択します。対応する SoC 名を取得できない製品は CPU で実行します。すべて CPU で実行する場合は `--backend cpu` を指定します。
+通常どおり `python main.py` で起動します。ailia Speech、ailia LLM、ailia Voice がそれぞれ取得した SoC 名に応じて、MediaTek では Neuron、Qualcomm では QNN のモデルを自動選択します。詳細設定では製品ごとに CPU と NPU を切り替えられます。対応する SoC 名を取得できない製品は CPU のみ使用できます。すべて CPU で実行する場合は `--backend cpu` を指定します。
 
 ## コマンドラインで試す
 

@@ -59,6 +59,9 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual((cfg.mode, cfg.llm, cfg.speech, cfg.voice), ('voiceagent', 'qnn', 'cpu', 'neuron'))
         self.assertEqual(package(cfg, 'voice').name, 'gpt_sovits_v2_pro_mt6991_int16.neuron')
         self.assertEqual(package(cfg, 'llm', 'mtp').name, 'gemma4-e2b-sm8550-int16-mtp.qnn')
+        cfg.voice = 'qnn'
+        with self.assertRaisesRegex(ValueError, '--qnn-soc'):
+            package(cfg, 'voice')
         llm.return_value = 'unknown'
         self.assertEqual(parse([]).llm, 'cpu')
         cfg = parse(['--backend', 'cpu', '--voice', 'neuron', '--neuron-soc', 'mt8391'])

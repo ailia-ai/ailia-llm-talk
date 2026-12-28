@@ -21,7 +21,7 @@ class Modes(unittest.TestCase):
                 continue
             model = MagicMock()
             with self.subTest(mode=mode), patch('agent.sdk.ailia_llm.dll.ailiaLLMGetContextSize'):
-                Gemma.load(model, parse(['--backend', 'neuron', '--mode', mode, '--no-mtp']))
+                Gemma.load(model, parse(['--backend', 'neuron', '--neuron-soc', 'mt8391', '--mode', mode, '--no-mtp']))
                 self.assertEqual(model.open_multimodal_projector.called, mode in ('voiceagent', 'vlm', 'alm'))
                 model.open_mtp_model.assert_not_called()
 
