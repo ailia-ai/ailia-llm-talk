@@ -36,11 +36,12 @@ def parse(argv=None):
     parser.add_argument('--qnn-soc')
     parser.add_argument('--whisper', choices=['tiny', 'base', 'small', 'medium', 'large-v3', 'large-v3-turbo'], default='medium')
     parser.add_argument('--gemma', choices=['e2b', 'e4b'], default='e2b')
-    parser.add_argument('--language', choices=['ja', 'auto', 'en'], default='ja')
+    parser.add_argument('--language', choices=['ja', 'auto', 'en'])
     parser.add_argument('--mtp', action=argparse.BooleanOptionalAction)
     parser.add_argument('--switching', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--speak', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--query', action='append', help='Prompt or Voice Agent test phrase (repeatable)')
+    parser.add_argument('--sink', help='Speaker name or device index')
     parser.add_argument('--source', help='Microphone name or device index')
     parser.add_argument('--camera', help='Camera index or Linux /dev/video path')
     parser.add_argument('--mute', action='store_true', help='Skip audio output, still synthesize')
@@ -48,6 +49,8 @@ def parse(argv=None):
     parser.add_argument('--headless', action='store_true')
     parser.add_argument('--start', action='store_true', help='Skip setup screen')
     cfg = parser.parse_args(argv)
+    cfg.language_explicit = cfg.language is not None
+    cfg.language = cfg.language or 'ja'
     if cfg.input and cfg.mode not in ('vlm', 'alm', 'speech2text'):
         parser.error('--input requires vlm, alm or speech2text')
     if cfg.mic and (cfg.mode != 'alm' or cfg.input):

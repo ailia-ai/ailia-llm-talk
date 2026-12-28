@@ -86,6 +86,9 @@ class ModeWindow(unittest.TestCase):
 
         check(w.details, theme.SURFACE, theme.TEXT)
         check(w.details, theme.HOVER, theme.TEXT, 'active')
+        w.root.update()
+        self.assertGreater(w.start_button.winfo_rooty(), w.details.winfo_rooty() + w.details.winfo_height())
+        self.assertLess(w.start_button.winfo_width(), w.details.winfo_width())
         check(w.start_button, theme.ACCENT, theme.INK)
         check(w.start_button, theme.FIELD, theme.DISABLED, 'disabled', 'active')
         check(w.languages[w.language], theme.SELECTED, theme.ACCENT)
@@ -96,6 +99,30 @@ class ModeWindow(unittest.TestCase):
         w.cards['llm'].invoke()
         self.assertFalse(card.instate(['selected']))
         check(card, theme.SURFACE, theme.TEXT)
+
+    def test_audio_device_selection(self):
+        from agent.ui import Window
+        options = {'source': {'usb.mic': 'PowerConf Mono'}, 'sink': {'usb.out': 'PowerConf Stereo'}}
+        with patch('agent.ui.devices', side_effect=options.get):
+            w = Window(parse(['--backend', 'cpu']))
+            self.addCleanup(w.root.destroy)
+            w.root.update()
+            for key in options:
+                self.assertTrue(w.widgets[key].winfo_ismapped())
+                self.assertEqual(w.widgets[key].current(), 0)
+                w.widgets[key].current(1)
+            w.set_language('ja')
+            w.set_language('en')
+            with patch.object(w, 'run_session'):
+                w.start()
+                w.worker.join()
+            self.assertEqual(w.cfg.source, 'usb.mic')
+            self.assertEqual(w.session.player.sink, 'usb.out')
+            w.end()
+            self.assertEqual(w.widgets['source'].get(), 'PowerConf Mono')
+            options['source'].clear()
+            w.refresh_audio('source')
+            self.assertEqual(w.widgets['source'].current(), 0)
 
     def test_each_mode_can_open_and_return(self):
         from agent.ui import Window

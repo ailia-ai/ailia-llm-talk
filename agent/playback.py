@@ -24,22 +24,32 @@ def pulse():
     lib.pa_simple_free.restype = None
     lib.pa_simple_write.argtypes = [ptr, ptr, C.c_size_t, error]
     lib.pa_simple_drain.argtypes = [ptr, error]
+    lib.pa_simple_flush.argtypes = [ptr, error]
     return lib
 
 
 class Playback:
     """Only one writer at a time. Join the playback worker before ending a turn."""
-    def __init__(self, muted, *, portable=None):
+    def __init__(self, muted, *, sink=None, portable=None):
         self.portable = sys.platform != "linux" if portable is None else portable
         self.muted = muted
+        self.sink = sink
         self.lib = None
         self.stream = None
         self.rate = None
 
-    def _open(self, rate):
+    def open(self, rate):
+        if self.muted:
+            return
+        if self.stream:
+            if self.rate == rate:
+                return
+            self.drain()
+            self.close()
         if self.portable:
             import sounddevice as sd
-            self.stream = sd.OutputStream(samplerate=rate, channels=1, dtype='float32')
+            device = int(self.sink) if self.sink and self.sink.isdecimal() else self.sink
+            self.stream = sd.OutputStream(device=device, samplerate=rate, channels=1, dtype='float32')
             self.rate = rate
             return
         if self.lib is None:
@@ -48,7 +58,8 @@ class Playback:
         spec = SampleSpec(5, rate, 1)
         attr = BufferAttr(-1, rate * 4 // 20, -1, -1, -1)
         error = C.c_int()
-        self.stream = self.lib.pa_simple_new(None, b'ailia-llm-talk', 1, None, b'Voice',
+        device = self.sink.encode() if self.sink else None
+        self.stream = self.lib.pa_simple_new(None, b'ailia-llm-talk', 1, device, b'Voice',
                                              spec, None, attr, error)
         if not self.stream:
             raise RuntimeError(f'PulseAudio open failed ({error.value})')
@@ -59,11 +70,7 @@ class Playback:
             return
         samples, rate = audio
         check()
-        if self.stream and rate != self.rate:
-            self.drain()
-            self.close()
-        if not self.stream:
-            self._open(rate)
+        self.open(rate)
         # Short writes keep cancellation responsive during playback.
         pcm = np.ascontiguousarray(samples, dtype='<f4')
         step = max(1, rate // 50)
@@ -88,8 +95,19 @@ class Playback:
             if self.lib.pa_simple_drain(self.stream, error) < 0:
                 raise RuntimeError(f'PulseAudio drain failed ({error.value})')
 
+    def flush(self):
+        """Discard an interrupted reply without releasing the device."""
+        if not self.stream:
+            return
+        if self.portable:
+            if self.stream.active:
+                self.stream.abort()
+            return
+        error = C.c_int()
+        if self.lib.pa_simple_flush(self.stream, error) < 0:
+            raise RuntimeError(f'PulseAudio flush failed ({error.value})')
+
     def close(self):
-        # Disconnect without draining on interruption, discarding pending samples.
         if self.stream:
             if self.portable:
                 self.stream.close()

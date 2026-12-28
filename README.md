@@ -12,7 +12,9 @@ ailia LLM Talk は、AI と声で英会話を練習できるサンプルアプ�
 2. 「詳細設定」で「音声認識の言語」を「英語」にして「開始」を押します。
 3. マイクに向かって、たとえば “Let's practice ordering coffee. You are the barista.” と話しかけます。返事を聞いて、注文を続けてみてください。
 
-画面右上の **English / 日本語** で表示言語を切り替えられます。初回表示は OS が日本語なら日本語、それ以外は英語です。表示言語と音声認識の言語は個別に設定できます。
+画面右上の **English / 日本語** で表示言語を切り替えられます。起動時の表示言語は日本語です。音声認識の初期設定は English では自動判定、日本語では日本語です。詳細設定や `--language` で指定した認識言語は、表示言語を切り替えても維持されます。
+
+Voice Agent は開始時にマイクと再生デバイスを開き、セッション終了まで維持します。モデルの準備中や AI の応答中にマイクが拾った音声は、次の質問には使いません。
 
 マイクを使わずに試すには「詳細設定」でテストを有効にし、質問を1行ずつ入力します。質問を合成音声に変換してから認識するので、マイク入力と同じように認識文と返答を確認できます。
 
@@ -68,3 +70,47 @@ python main.py --mode speech2text --input assets/demo.wav --language auto --head
 - `--query` を繰り返すと同じ会話を続けられます。`--mute` は音声合成を行い、再生だけを省きます。
 - `--camera 0` で既定のカメラを指定できます。Linux では `--camera /dev/video0` も使用できます。ALM でマイク録音を使う場合は `--mic` を指定します。
 - `--models` と `--assets` でモデルと補助ファイルの場所を変更できます。その他のオプションは `python main.py --help` で確認できます。
+
+## Linux のアプリ一覧に登録する
+
+Genio 520 の Debian デスクトップで、ログイン中のユーザーのアプリ一覧に登録する手順です。リポジトリのルートで、依存パッケージをインストールした Python 環境を有効にして実行します。仮想環境が `.venv` にある場合は、先に `source .venv/bin/activate` を実行してください。
+
+```sh
+app_dir="$PWD"
+python_bin="$(python -c 'import sys; print(sys.executable)')"
+apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+mkdir -p "$apps"
+cat > "$apps/ailia-llm-talk.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=ailia LLM Talk
+Exec="$python_bin" "$app_dir/main.py"
+Path=$app_dir
+Icon=$app_dir/images/ailia.jpg
+StartupWMClass=Ailiallmtalk
+Terminal=false
+Categories=AudioVideo;Audio;
+EOF
+```
+
+アプリ一覧で「ailia LLM Talk」を検索し、赤い ailia アイコンから起動します。リポジトリや Python 環境を移動した場合は、移動先で登録し直してください。
+
+GNOME でアイコンが見つからない場合は、Super + A でアプリ一覧を開き、次のページも確認してください。検索にも表示されない場合は、同じ端末で次のコマンドを実行して登録内容と起動を確認します。
+
+```sh
+desktop-file-validate "$apps/ailia-llm-talk.desktop"
+update-desktop-database "$apps"
+gtk-launch ailia-llm-talk
+```
+
+最初の2つのコマンドには `desktop-file-utils` が必要です。起動できても一覧に反映されない場合は、作業を保存してからログインし直してください。
+
+Desktop フォルダにも追加する場合は、同じ端末で続けて実行します。
+
+```sh
+launcher="$(xdg-user-dir DESKTOP)/ailia-llm-talk.desktop"
+install -m 755 "$apps/ailia-llm-talk.desktop" "$launcher"
+gio set "$launcher" metadata::trusted true
+```
+
+GNOME でデスクトップアイコンの表示が無効な場合も、アプリ一覧から起動できます。

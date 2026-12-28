@@ -62,23 +62,32 @@ def microphone(source, check):
 
 
 class Recorder:
-    def __init__(self, source, ready_at):
+    def __init__(self, source, *, paused=False):
         self.stop = threading.Event()
-        self.queue = queue.SimpleQueue()
-        self.thread = threading.Thread(target=self.record, args=(source, ready_at), name='Microphone')
+        self.queue = None if paused else queue.SimpleQueue()
+        self.error = None
+        self.thread = threading.Thread(target=self.record, args=(source,), name='Microphone')
         self.thread.start()
 
-    def record(self, source, ready_at):
+    def pause(self):
+        # Detach the old queue so even an in-flight write stays in the old turn.
+        self.queue = None
+
+    def resume(self):
+        if self.queue is None:
+            self.queue = queue.SimpleQueue()
+
+    def record(self, source):
         def check():
             if self.stop.is_set():
                 raise Cancelled()
         try:
             for x in microphone(source, check):
-                now = time.monotonic()
-                if now >= ready_at:
-                    self.queue.put((now, x))
+                target = self.queue
+                if target is not None:
+                    target.put((time.monotonic(), x))
         except Exception as exc:
-            self.queue.put(exc)
+            self.error = exc
 
     def frames(self, check):
         while True:
@@ -86,9 +95,9 @@ class Recorder:
             try:
                 item = self.queue.get(timeout=.05)
             except queue.Empty:
+                if self.error is not None:
+                    raise self.error
                 continue
-            if isinstance(item, Exception):
-                raise item
             yield item
 
     def close(self):
