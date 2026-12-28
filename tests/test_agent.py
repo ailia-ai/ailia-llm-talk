@@ -84,7 +84,7 @@ class Tests(unittest.TestCase):
     def test_history(self):
         m = FakeGemma()
         events = []
-        d = Dialogue(m, lambda *a: events.append(a), None)
+        d = Dialogue(m, lambda *a: events.append(a), None, mode='agent')
         d.answer('20度にして', lambda: None, Phrases(lambda s: None))
         self.assertIn(('temperature', 20), events)
         self.assertEqual(m.prompts[0][0]['content'], PROMPT)
@@ -153,7 +153,7 @@ class Tests(unittest.TestCase):
     def test_camera_result_is_bounded_to_turn(self):
         m = FakeGemma()
         m.responses = iter([('take_photo', {}), ('speak', {'text': '写真です。'})])
-        d = Dialogue(m, lambda *_: None, lambda: b'photo')
+        d = Dialogue(m, lambda *_: None, lambda: b'photo', mode='agent')
         d.answer('撮影して', lambda: None, Phrases(lambda _: None))
         self.assertEqual(m.prompts[1][-2]['role'], 'tool')
         self.assertEqual(m.prompts[1][-1]['content'][-1], {'type': 'image', 'data': 'cGhvdG8='})

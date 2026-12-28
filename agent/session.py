@@ -362,7 +362,7 @@ class Session:
             self.check()
             if model is None:
                 model = self.load_gemma(stack)
-            self.chat = Dialogue(model, self.emit, self.photo)
+            self.chat = Dialogue(model, self.emit, self.photo, mode=self.cfg.voice_mode)
             self.emit('progress', '')
             queries = iter(self.cfg.query or [])
             while not self.closed.is_set():
@@ -372,7 +372,7 @@ class Session:
                     return
                 try:
                     if self.new_chat.is_set():
-                        self.chat = Dialogue(model, self.emit, self.photo)
+                        self.chat = Dialogue(model, self.emit, self.photo, mode=self.cfg.voice_mode)
                         self.new_chat.clear()
                         self.emit('reset', None)
                     text = self.capture(query)

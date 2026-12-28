@@ -9,6 +9,10 @@ BACKENDS = ('cpu', 'neuron', 'qnn')
 VOICE_DIR = 'gpt-sovits-v2-pro'
 
 
+def needs_projector(cfg):
+    return cfg.mode in ('vlm', 'alm') or (cfg.mode == 'voiceagent' and cfg.voice_mode == 'agent')
+
+
 def voice_files(cfg):
     # Older GPT-SoVITS models use the same filenames with incompatible inputs.
     root = Path(cfg.models) / VOICE_DIR

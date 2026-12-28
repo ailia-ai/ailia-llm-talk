@@ -25,6 +25,8 @@ def parse(argv=None):
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=MODES, default='voiceagent')
+    parser.add_argument('--voice-mode', choices=('talk', 'agent'), default='talk',
+                        help='Voice Agent conversation style (default: talk)')
     parser.add_argument('--input', help='Local image (VLM) or PCM16 WAV (ALM / Speech2Text)')
     parser.add_argument('--mic', action='store_true', help='Record ALM input from the microphone')
     parser.add_argument('--models', default='models')

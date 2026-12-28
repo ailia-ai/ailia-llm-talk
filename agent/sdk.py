@@ -10,7 +10,7 @@ import ailia_speech
 from ailia_voice import GPTSoVITSV2Pro
 import numpy as np
 
-from .models import package, voice_files, whisper_files
+from .models import needs_projector, package, voice_files, whisper_files
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -115,14 +115,18 @@ class Gemma(ailia_llm.AiliaLLM):
         self.open(str(package(cfg, 'llm', 'mtp')), 8192 if cfg.llm == 'cpu' else 0)
         if cfg.mtp:
             self.open_mtp_model(str(package(cfg, 'llm', 'mtp-assistant')), 3)
-        if cfg.mode in ('voiceagent', 'vlm', 'alm'):
+        if needs_projector(cfg):
             self.open_multimodal_projector(str(package(cfg, 'llm', 'mmproj')))
         self.temperature = .4 if cfg.mode in ('llm', 'vlm', 'alm') else 0
+        if cfg.mode == 'voiceagent' and cfg.voice_mode == 'talk':
+            self.temperature = None
         size = C.c_uint()
         self._check(ailia_llm.dll.ailiaLLMGetContextSize(self._instance, C.byref(size)))
         self.context = size.value
 
     def stream(self, messages):
+        if self.temperature is None:
+            return self.generate_json(messages)
         return self.generate_json(messages, temp=self.temperature)
 
 

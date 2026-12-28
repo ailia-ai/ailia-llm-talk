@@ -22,8 +22,38 @@ class Modes(unittest.TestCase):
             model = MagicMock()
             with self.subTest(mode=mode), patch('agent.sdk.ailia_llm.dll.ailiaLLMGetContextSize'):
                 Gemma.load(model, parse(['--backend', 'neuron', '--neuron-soc', 'mt8391', '--mode', mode, '--no-mtp']))
-                self.assertEqual(model.open_multimodal_projector.called, mode in ('voiceagent', 'vlm', 'alm'))
+                self.assertEqual(model.open_multimodal_projector.called, mode in ('vlm', 'alm'))
                 model.open_mtp_model.assert_not_called()
+
+    def test_voice_sampling_and_projector(self):
+        for args, kwargs in [([], {}), (['--voice-mode', 'agent'], {'temp': 0})]:
+            cfg = parse(['--backend', 'neuron', '--neuron-soc', 'mt8391', *args])
+            model = MagicMock()
+            with self.subTest(args=args), patch('agent.sdk.ailia_llm.dll.ailiaLLMGetContextSize'):
+                Gemma.load(model, cfg)
+                Gemma.stream(model, [])
+                model.generate_json.assert_called_once_with([], **kwargs)
+                self.assertEqual(model.open_multimodal_projector.called, cfg.voice_mode == 'agent')
+
+    def test_talk_streams_plain_text_and_keeps_history(self):
+        from agent.dialogue import Dialogue, Phrases, TALK_PROMPT
+        model = MagicMock(context=4096)
+        model.prompt_token_count.return_value = 20
+        model.generated_token_count.return_value = 5
+        model.context_full.return_value = False
+        model.stream.side_effect = [iter(['こんにちは。', '元気ですか？']), iter(['はい。'])]
+        model.get_response_json.side_effect = [
+            dict(role='assistant', content='こんにちは。元気ですか？'), dict(role='assistant', content='はい。')]
+        lines = []
+        chat = Dialogue(model, MagicMock(), MagicMock())
+        for question in ('こんにちは', '聞こえる？'):
+            chat.answer(question, lambda: None, Phrases(lines.append))
+        self.assertEqual(lines, ['こんにちは。', '元気ですか？', 'はい。'])
+        model.set_tools.assert_called_with(None)
+        messages = model.stream.call_args.args[0]
+        self.assertEqual(messages[0]['content'], TALK_PROMPT)
+        self.assertEqual([m['role'] for m in messages], ['system', 'user', 'assistant', 'user'])
+        chat.photo.assert_not_called()
 
     def test_voice_agent_load_order(self):
         for size, expected in [('e4b', ['llm', 'voice', 'speech']), ('e2b', ['voice', 'speech', 'llm'])]:
@@ -86,6 +116,32 @@ class Modes(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform in ('darwin', 'win32') or os.environ.get('DISPLAY'), 'requires a desktop')
 class ModeWindow(unittest.TestCase):
+    def test_voice_mode_selector(self):
+        from agent.ui import Window
+        w = Window(parse([]))
+        self.addCleanup(w.root.destroy)
+        w.root.update()
+        self.assertEqual(w.voice_mode.get(), 'talk')
+        self.assertTrue(w.sources['agent'].winfo_ismapped())
+        w.details.invoke()
+        w.root.update()
+        self.assertFalse(w.widgets['camera'].winfo_ismapped())
+        w.sources['agent'].invoke()
+        w.root.update()
+        self.assertTrue(w.widgets['camera'].winfo_ismapped())
+        w.cards['speech2text'].invoke()
+        w.root.update()
+        self.assertFalse(w.sources['talk'].winfo_ismapped())
+        self.assertEqual(w.media.get(), 'mic')
+        w.cards['voiceagent'].invoke()
+        w.set_language('en')
+        self.assertEqual(w.source_label['text'], 'Conversation mode')
+        with patch.object(w, 'run_session'):
+            w.start()
+            w.worker.join()
+        self.assertEqual(w.cfg.voice_mode, 'agent')
+        w.end()
+
     def test_button_colors(self):
         from tkinter import ttk
         from agent import theme

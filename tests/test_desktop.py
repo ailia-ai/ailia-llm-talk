@@ -69,7 +69,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(package(cfg, 'voice').name, 'gpt_sovits_v2_pro_mt8391_int16.neuron')
 
     def test_cpu_model_paths(self):
-        cfg = parse(['--backend', 'cpu', '--gemma', 'e4b', '--whisper', 'large-v3-turbo'])
+        cfg = parse(['--backend', 'cpu', '--voice-mode', 'agent', '--gemma', 'e4b', '--whisper', 'large-v3-turbo'])
         self.assertTrue(cfg.speak)
         self.assertEqual(whisper_files('large-v3-turbo')[-1], 'encoder_turbo_weights.opt.pb')
         self.assertEqual(len(whisper_files('large-v3')), 4)
