@@ -4,7 +4,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .models import VOICE_DIR, package, voice_files, whisper_files
+from .models import VOICE_DIR, needs_projector, package, voice_files, whisper_files
 
 BASE = 'https://storage.googleapis.com/ailia-models/'
 GROUPS = [
@@ -102,7 +102,7 @@ def prepare_models(cfg, progress=print, check=lambda: None):
             suffixes = ['mtp']
             if cfg.mtp:
                 suffixes.append('mtp-assistant')
-            if cfg.mode in ('voiceagent', 'vlm', 'alm'):
+            if needs_projector(cfg):
                 suffixes.append('mmproj')
         for suffix in suffixes:
             path = package(cfg, product, suffix)

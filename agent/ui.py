@@ -114,7 +114,12 @@ class Window:
         self.setup()
         if cfg.start:
             self.start()
-        self.root.after(32, self.tick)
+        self.tick_id = self.root.after(32, self.tick)
+        self.root.bind('<Destroy>', self.stop_tick, add='+')
+
+    def stop_tick(self, event):
+        if event.widget is self.root:
+            self.root.after_cancel(self.tick_id)
 
     def run(self):
         self.root.mainloop()
@@ -269,14 +274,16 @@ class Window:
             source = 'mic'
         self.media = tk.StringVar(value=source)
         self.sources = {}
-        label('入力', 3)
+        self.voice_mode = tk.StringVar(value=self.cfg.voice_mode)
+        self.source_label = label('入力', 3)
         source_row = tk.Frame(frame, bg=t.BG)
         source_row.grid(row=3, column=1, sticky='ew')
-        for key, title in [('sample', 'サンプル'), ('file', 'ファイル'), ('mic', 'マイク'), ('camera', 'カメラ')]:
-            radio = tk.Radiobutton(source_row, text=title, variable=self.media, value=key,
+        for key, title in [('talk', 'Talk'), ('agent', 'Agent'), ('sample', 'サンプル'),
+                           ('file', 'ファイル'), ('mic', 'マイク'), ('camera', 'カメラ')]:
+            variable = self.voice_mode if key in ('talk', 'agent') else self.media
+            radio = tk.Radiobutton(source_row, text=title, variable=variable, value=key,
                                    command=self.sync, bg=t.BG, fg=t.TEXT, selectcolor=t.HOVER,
                                    activebackground=t.BG, activeforeground=t.ACCENT, font=t.CONTROL)
-            radio.pack(side='left')
             self.sources[key] = radio
             self.captions[radio] = title
         self.choose = t.button(frame, command=self.browse)
@@ -397,19 +404,26 @@ class Window:
             visible.update((9, 10, 13))
             backends.append('llm')
         if mode == 'voiceagent':
-            visible.update((11, 12, 15, 16, 17))
+            visible.update((11, 15, 16, 17))
+            if self.voice_mode.get() == 'agent':
+                visible.add(12)
             backends.append('voice')
         if not v['test'].get():
             visible.discard(17)
         if not self.expanded:
             visible.clear()
-        if mode in SAMPLES:
+        if mode == 'voiceagent' or mode in SAMPLES:
             visible.add(3)
-            for key in ('camera', 'mic'):
-                if (key == 'camera') == (mode == 'vlm'):
-                    self.sources[key].pack(side='left')
+            caption = '対話モード' if mode == 'voiceagent' else '入力'
+            self.source_label.configure(text=translate(caption, self.language))
+            options = ('talk', 'agent') if mode == 'voiceagent' else (
+                'sample', 'file', 'camera' if mode == 'vlm' else 'mic')
+            for key, radio in self.sources.items():
+                if key in options:
+                    radio.pack(side='left')
                 else:
-                    self.sources[key].pack_forget()
+                    radio.pack_forget()
+        if mode in SAMPLES:
             if mode == 'speech2text' and self.media.get() == 'sample':
                 visible.discard(8)  # The sample is in English. Auto-detect it.
             if self.media.get() == 'camera':
@@ -436,6 +450,7 @@ class Window:
         for key in self.values:
             setattr(cfg, key, self.setting(key))
         cfg.mode = self.mode()
+        cfg.voice_mode = self.voice_mode.get()
         cfg.mic = cfg.mode == 'alm' and self.media.get() == 'mic'
         cfg.input = None
         if cfg.mode in SAMPLES:
@@ -448,7 +463,8 @@ class Window:
             elif cfg.mode == 'speech2text' and self.media.get() == 'sample':
                 cfg.input = str(Path(cfg.assets) / SAMPLES[cfg.mode])
                 cfg.language = 'auto'
-        if cfg.camera == '許可しない' or cfg.mode not in ('voiceagent', 'vlm') or cfg.input:
+        camera_allowed = cfg.mode == 'vlm' or (cfg.mode == 'voiceagent' and cfg.voice_mode == 'agent')
+        if cfg.camera == '許可しない' or not camera_allowed or cfg.input:
             cfg.camera = None
         if cfg.mode == 'vlm':
             if self.media.get() != 'camera':
@@ -497,6 +513,13 @@ class Window:
                                   cursor='arrow', state='disabled')
         self.transcript.tag_configure('user', foreground=t.USER, font=t.BODY, spacing3=21)
         self.input = self.answer = ''
+        self.rendered = ('', '')
+        self.follow_answer = True
+        gestures = ['<MouseWheel>', '<Prior>', '<Next>', '<Up>', '<Down>', '<Home>', '<End>', '<B1-Motion>']
+        if c.tk.call('tk', 'windowingsystem') == 'x11':
+            gestures.extend(('<Button-4>', '<Button-5>', '<B2-Motion>'))
+        for sequence in gestures:
+            self.transcript.bind(sequence, self.pause_follow)
         self.dirty = True
         c.bind('<Configure>', self.layout)
         c.bind('<Button-1>', self.click)
@@ -552,14 +575,32 @@ class Window:
                                  fill=t.INK if self.ready else t.DISABLED, tags='button')
             else:
                 c.create_rectangle(x-8,y-8,x+8,y+8, fill=t.INK, tags='button')
+        self.update_transcript()
+
+    def pause_follow(self, event):
+        if self.transcript.yview() != (0.0, 1.0):
+            self.follow_answer = False
+
+    def update_transcript(self):
         txt = self.transcript
-        txt.configure(state='normal')
-        txt.delete('1.0','end')
-        if self.input:
-            txt.insert('end', self.input+'\n', 'user')
-        txt.insert('end', self.answer)
-        txt.see('end')
-        txt.configure(state='disabled')
+        question, answer = self.rendered
+        if self.rendered != (self.input, self.answer):
+            txt.configure(state='normal')
+            if question == self.input and self.answer.startswith(answer):
+                # Append streamed tokens without disturbing the current viewport.
+                txt.insert('end', self.answer[len(answer):], ())
+            else:
+                top = txt.index('@0,0')
+                txt.delete('1.0', 'end')
+                if self.input:
+                    txt.insert('end', self.input + '\n', 'user')
+                txt.insert('end', self.answer, ())
+                if not self.follow_answer:
+                    txt.yview(top)
+            txt.configure(state='disabled')
+            self.rendered = (self.input, self.answer)
+        if self.follow_answer:
+            txt.see('end')
 
     def click(self, e):
         w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
@@ -624,6 +665,8 @@ class Window:
                     self.panel.event(k, v)
                     continue
                 c = self.canvas
+                if k == 'reset' or (k == 'state' and v == '音声認識中'):
+                    self.follow_answer = True
                 if k == 'reset':
                     self.input = self.answer = ''
                     c.itemconfigure(self.temp, text='')
@@ -654,4 +697,4 @@ class Window:
                     self.dirty = False
                 self.bitmap = photo(self.orb.frame(self.size, self.state not in ('音声待機中','発話中','テスト完了')))
                 c.itemconfigure(self.shape, image=self.bitmap)
-        self.root.after(32, self.tick)
+        self.tick_id = self.root.after(32, self.tick)

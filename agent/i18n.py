@@ -13,7 +13,7 @@ EN = {
     '16ビットPCMのモノラルまたはステレオWAVを選択してください': 'Choose a mono or stereo PCM16 WAV file.',
 
     'デモ': 'Demo',
-    '入力': 'Input',
+    '入力': 'Input', '対話モード': 'Conversation mode',
     'マイク': 'Mic', 'スピーカー': 'Speaker', 'システム既定': 'System default',
     'サンプル': 'Sample',
     'カメラ': 'Camera',

@@ -7,6 +7,11 @@ import subprocess
 from pathlib import Path
 
 
+TALK_PROMPT = ("You are a friendly conversation partner. Answer in the user’s language unless asked otherwise. "
+               "Use natural spoken language. By default, give a direct answer with helpful details in four to eight "
+               "short sentences. Follow the user's requested length instead when specified. "
+               "For a one-word answer, say only that word and stop. "
+               "Avoid markdown, lists, parentheses, emoji and URLs.")
 PROMPT = ("You are a helpful voice assistant. Use tools to perform requested actions. "
           "Always answer by calling functions: call speak to talk to the user, after any other function results.")
 CONTINUE = (" Continue exactly from the last assistant message. Complete its unfinished final sentence or line "
@@ -22,7 +27,7 @@ class Cancelled(Exception):
     pass
 
 
-def preview(raw):
+def preview(raw, *, allow_speak=True):
     """Never expose a partial control token, even across MTP batches."""
     def safe(text):
         i = text.rfind('<')
@@ -32,6 +37,8 @@ def preview(raw):
 
     end = min((raw.index(m) for m in MARKERS if m in raw), default=len(raw))
     value = safe(raw[:end])
+    if not allow_speak:
+        return value.lstrip()
     for part in raw.split(SPEAK)[1:]:
         value += safe(part.partition(QUOTE)[0])
     return value.lstrip()
@@ -80,7 +87,8 @@ def result(call, data):
 
 
 class Dialogue:
-    def __init__(self, model, emit, photo):
+    def __init__(self, model, emit, photo, *, mode='talk'):
+        self.agent = mode == 'agent'
         self.model = model
         self.emit = emit
         self.photo = photo
@@ -108,8 +116,8 @@ class Dialogue:
 
     def answer(self, text, check, phrases):
         model = self.model
-        tools = json.loads(TOOLS)
-        if self.temperature is not None:
+        tools = json.loads(TOOLS) if self.agent else None
+        if self.agent and self.temperature is not None:
             tools[0]['function']['description'] = f'エアコンの設定温度を変更します。現在は{self.temperature}度です。'
         model.set_tools(tools)
         model.set_thinking(False)
@@ -120,7 +128,7 @@ class Dialogue:
         try:
             while True:
                 check()
-                system = PROMPT + (CONTINUE if continued else '')
+                system = (PROMPT if self.agent else TALK_PROMPT) + (CONTINUE if continued else '')
                 messages = [dict(role='system', content=system)] + sum(prior, []) + turn
                 raw = partial = ''
                 complete = False
@@ -132,7 +140,7 @@ class Dialogue:
                         if space < 64 or (space < 256 and prior):
                             break
                     raw += delta
-                    visible = preview(raw)
+                    visible = preview(raw, allow_speak=self.agent)
                     check()
                     if visible != partial:
                         partial = visible
@@ -161,6 +169,8 @@ class Dialogue:
                 check()
                 response = model.get_response_json()
                 calls = response.get('tool_calls') or []
+                if calls and not self.agent:
+                    raise RuntimeError('Unexpected tool call in Talk mode')
                 spoken = ''.join(arguments(c)['text'] for c in calls if c['function']['name'] == 'speak')
                 answer = continued + ((response.get('content') or '') + spoken).strip()
                 turn.append(response)
