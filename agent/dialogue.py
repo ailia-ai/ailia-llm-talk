@@ -7,9 +7,11 @@ import subprocess
 from pathlib import Path
 
 
-TALK_PROMPT = ("You are a friendly conversation partner. Reply naturally in the user's language unless "
-               "they request another language. Keep replies brief and suitable for speaking aloud. "
-               "Use plain text without Markdown.")
+TALK_PROMPT = ("You are a friendly conversation partner. Answer in the user’s language unless asked otherwise. "
+               "Use natural spoken language. By default, give a direct answer with helpful details in four to eight "
+               "short sentences. Follow the user's requested length instead when specified. "
+               "For a one-word answer, say only that word and stop. "
+               "Avoid markdown, lists, parentheses, emoji and URLs.")
 PROMPT = ("You are a helpful voice assistant. Use tools to perform requested actions. "
           "Always answer by calling functions: call speak to talk to the user, after any other function results.")
 CONTINUE = (" Continue exactly from the last assistant message. Complete its unfinished final sentence or line "

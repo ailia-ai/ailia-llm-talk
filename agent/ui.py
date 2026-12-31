@@ -513,6 +513,13 @@ class Window:
                                   cursor='arrow', state='disabled')
         self.transcript.tag_configure('user', foreground=t.USER, font=t.BODY, spacing3=21)
         self.input = self.answer = ''
+        self.rendered = ('', '')
+        self.follow_answer = True
+        gestures = ['<MouseWheel>', '<Prior>', '<Next>', '<Up>', '<Down>', '<Home>', '<End>', '<B1-Motion>']
+        if c.tk.call('tk', 'windowingsystem') == 'x11':
+            gestures.extend(('<Button-4>', '<Button-5>', '<B2-Motion>'))
+        for sequence in gestures:
+            self.transcript.bind(sequence, self.pause_follow)
         self.dirty = True
         c.bind('<Configure>', self.layout)
         c.bind('<Button-1>', self.click)
@@ -568,14 +575,32 @@ class Window:
                                  fill=t.INK if self.ready else t.DISABLED, tags='button')
             else:
                 c.create_rectangle(x-8,y-8,x+8,y+8, fill=t.INK, tags='button')
+        self.update_transcript()
+
+    def pause_follow(self, event):
+        if self.transcript.yview() != (0.0, 1.0):
+            self.follow_answer = False
+
+    def update_transcript(self):
         txt = self.transcript
-        txt.configure(state='normal')
-        txt.delete('1.0','end')
-        if self.input:
-            txt.insert('end', self.input+'\n', 'user')
-        txt.insert('end', self.answer)
-        txt.see('end')
-        txt.configure(state='disabled')
+        question, answer = self.rendered
+        if self.rendered != (self.input, self.answer):
+            txt.configure(state='normal')
+            if question == self.input and self.answer.startswith(answer):
+                # Append streamed tokens without disturbing the current viewport.
+                txt.insert('end', self.answer[len(answer):], ())
+            else:
+                top = txt.index('@0,0')
+                txt.delete('1.0', 'end')
+                if self.input:
+                    txt.insert('end', self.input + '\n', 'user')
+                txt.insert('end', self.answer, ())
+                if not self.follow_answer:
+                    txt.yview(top)
+            txt.configure(state='disabled')
+            self.rendered = (self.input, self.answer)
+        if self.follow_answer:
+            txt.see('end')
 
     def click(self, e):
         w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
@@ -640,6 +665,8 @@ class Window:
                     self.panel.event(k, v)
                     continue
                 c = self.canvas
+                if k == 'reset' or (k == 'state' and v == '音声認識中'):
+                    self.follow_answer = True
                 if k == 'reset':
                     self.input = self.answer = ''
                     c.itemconfigure(self.temp, text='')

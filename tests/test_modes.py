@@ -116,6 +116,48 @@ class Modes(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform in ('darwin', 'win32') or os.environ.get('DISPLAY'), 'requires a desktop')
 class ModeWindow(unittest.TestCase):
+    def test_voice_answer_scroll_and_stop(self):
+        from agent.ui import Window
+        w = Window(parse([]))
+        self.addCleanup(w.root.destroy)
+        with patch.object(w, 'run_session'):
+            w.start()
+            w.worker.join()
+        w.root.update()
+        txt = w.transcript
+
+        def deliver(*events):
+            for event in events:
+                w.events.put(event)
+            w.root.after_cancel(w.tick_id)
+            w.tick()
+            w.root.update_idletasks()
+
+        answer = ''.join(f'Line {i}\n' for i in range(60))
+        deliver(('state', '考え中'), ('input', 'Hello'), ('answer', answer))
+        self.assertEqual(txt.yview()[1], 1.0)
+        txt.event_generate('<MouseWheel>', delta=120)
+        w.root.update()
+        self.assertLess(txt.yview()[1], 1.0)
+        top = txt.index('@0,0')
+        deliver(('answer', answer + 'More\n'))
+        self.assertEqual(txt.index('@0,0'), top)
+        txt.yview_moveto(1)
+        bottom = txt.index('@0,0')
+        deliver(('answer', answer + 'More\nAnd more\n'))
+        self.assertEqual(txt.index('@0,0'), bottom)
+
+        shown = txt.get('1.0', 'end-1c')
+        w.click(MagicMock(x=w.canvas.winfo_width() // 2, y=w.canvas.winfo_height() - 56))
+        self.assertTrue(w.session.cancel.is_set())
+        deliver(('answer', 'late token'), ('answer', ''), ('state', '音声待機中'), ('ready', True))
+        self.assertEqual(txt.get('1.0', 'end-1c'), shown)
+        self.assertEqual(txt.index('@0,0'), bottom)
+        deliver(('state', '音声認識中'), ('answer', ''), ('input', 'Next'))
+        deliver(('answer', answer))
+        self.assertEqual(txt.yview()[1], 1.0)
+        self.assertEqual(txt.get('1.0', 'end-1c'), 'Next\n' + answer)
+
     def test_voice_mode_selector(self):
         from agent.ui import Window
         w = Window(parse([]))
